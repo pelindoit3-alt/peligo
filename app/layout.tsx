@@ -13,8 +13,8 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "PLORA — Peminjaman Mobil Dinas & Ruang Rapat Pelindo",
-  description: "Sistem informasi peminjaman kendaraan dinas dan ruangan rapat PT Pelabuhan Indonesia (Persero).",
+  title: "PLORA — Pelindo Logistics & Resource Access",
+  description: "Sistem informasi peminjaman kendaraan dinas dan ruangan rapat PT Pelabuhan Indonesia (Persero) Sub Regional Kalimantan.",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
