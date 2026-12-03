@@ -28,8 +28,17 @@ import {
   RefreshCw,
   Monitor,
 } from 'lucide-react';
-import { exportToExcel, exportToPDF, ExportItem } from '../lib/exportUtils';
+import {
+  exportToExcel,
+  exportToPDF,
+  ExportItem,
+  PeriodFilterMode,
+  getCurrentMonthValue,
+  matchesPeriodFilter,
+  formatPeriodInfo,
+} from '../lib/exportUtils';
 import { getRoomDisplaySlug } from '../lib/roomSlug';
+import PeriodFilterBar from '../components/PeriodFilterBar';
 
 interface ApiCarRow {
   id: string;
@@ -219,6 +228,10 @@ export default function SuperadminPage() {
   const [roomSearch, setRoomSearch] = useState('');
   const [userSearch, setUserSearch] = useState('');
   const [logCategoryFilter, setLogCategoryFilter] = useState<'Semua' | 'Mobil Dinas' | 'Ruangan Rapat'>('Semua');
+  const [logPeriodMode, setLogPeriodMode] = useState<PeriodFilterMode>('all');
+  const [logPeriodMonth, setLogPeriodMonth] = useState<string>(() => getCurrentMonthValue());
+  const [logPeriodStart, setLogPeriodStart] = useState<string>('');
+  const [logPeriodEnd, setLogPeriodEnd] = useState<string>('');
 
   // Toast & Image Processing
   const [toast, setToast] = useState<{ type: 'success' | 'danger'; message: string } | null>(null);
@@ -683,8 +696,23 @@ export default function SuperadminPage() {
       (u.division || '').toLowerCase().includes(userSearch.toLowerCase())
   );
 
-  const filteredLogs = logs.filter(
-    (l) => logCategoryFilter === 'Semua' || l.category === logCategoryFilter
+  const filteredLogs = logs.filter((l) => {
+    const matchCat = logCategoryFilter === 'Semua' || l.category === logCategoryFilter;
+    const matchPeriod = matchesPeriodFilter(
+      l.startDate,
+      logPeriodMode,
+      logPeriodMonth,
+      logPeriodStart,
+      logPeriodEnd
+    );
+    return matchCat && matchPeriod;
+  });
+
+  const logPeriodInfo = formatPeriodInfo(
+    logPeriodMode,
+    logPeriodMonth,
+    logPeriodStart,
+    logPeriodEnd
   );
 
   const toExportItems = (list: CombinedLogItem[]): ExportItem[] =>
@@ -1456,7 +1484,13 @@ export default function SuperadminPage() {
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => exportToExcel(toExportItems(filteredLogs), 'Audit_Peminjaman_Superadmin')}
+                  onClick={() =>
+                    exportToExcel(
+                      toExportItems(filteredLogs),
+                      'Audit_Peminjaman_Superadmin',
+                      logPeriodInfo.fileSuffix
+                    )
+                  }
                   className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-50 text-emerald-700 border border-emerald-200 text-xs font-bold cursor-pointer"
                 >
                   <FileSpreadsheet size={14} />
@@ -1468,7 +1502,9 @@ export default function SuperadminPage() {
                     exportToPDF(
                       toExportItems(filteredLogs),
                       'Audit_Peminjaman_Superadmin',
-                      'Laporan Audit Peminjaman Mobil & Ruang Rapat'
+                      'Laporan Audit Peminjaman Mobil & Ruang Rapat',
+                      logPeriodInfo.label,
+                      logPeriodInfo.fileSuffix
                     )
                   }
                   className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-red-50 text-red-700 border border-red-200 text-xs font-bold cursor-pointer"
@@ -1486,6 +1522,23 @@ export default function SuperadminPage() {
                 </button>
               </div>
             </div>
+
+            <PeriodFilterBar
+              mode={logPeriodMode}
+              monthValue={logPeriodMonth}
+              rangeStart={logPeriodStart}
+              rangeEnd={logPeriodEnd}
+              totalCount={filteredLogs.length}
+              onModeChange={setLogPeriodMode}
+              onMonthChange={setLogPeriodMonth}
+              onRangeStartChange={setLogPeriodStart}
+              onRangeEndChange={setLogPeriodEnd}
+              onReset={() => {
+                setLogPeriodMode('all');
+                setLogPeriodStart('');
+                setLogPeriodEnd('');
+              }}
+            />
 
             {filteredLogs.length === 0 ? (
               <div className="py-10 text-center text-xs text-slate-400">

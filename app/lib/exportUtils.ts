@@ -2,6 +2,8 @@ import * as XLSX from 'xlsx';
 import jsPDF from 'jspdf';
 import autoTable, { CellHookData } from 'jspdf-autotable';
 
+export type PeriodFilterMode = 'all' | 'month' | 'range';
+
 export interface ExportItem {
   id: string;
   category?: 'Mobil Dinas' | 'Ruangan Rapat';
@@ -24,9 +26,117 @@ export interface ExportItem {
   notes?: string;
 }
 
-export function exportToExcel(data: ExportItem[], fileNamePrefix = 'Riwayat_Peminjaman_Fasilitas') {
+const MONTH_NAMES_ID = [
+  'Januari',
+  'Februari',
+  'Maret',
+  'April',
+  'Mei',
+  'Juni',
+  'Juli',
+  'Agustus',
+  'September',
+  'Oktober',
+  'November',
+  'Desember',
+];
+
+export function getCurrentMonthValue(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  return `${y}-${m}`;
+}
+
+export function normalizeIsoDate(dateStr?: string): string {
+  if (!dateStr) return '';
+  const clean = dateStr.trim();
+  if (!clean || clean === '-') return '';
+
+  // Already YYYY-MM-DD (or ISO timestamp)
+  const isoMatch = clean.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (isoMatch) {
+    return `${isoMatch[1]}-${isoMatch[2]}-${isoMatch[3]}`;
+  }
+
+  // Handle DD/MM/YYYY or YYYY/MM/DD
+  if (clean.includes('/')) {
+    const parts = clean.split('/');
+    if (parts.length === 3) {
+      if (parts[0].length === 4) {
+        return `${parts[0]}-${parts[1].padStart(2, '0')}-${parts[2].padStart(2, '0')}`;
+      }
+      return `${parts[2]}-${parts[1].padStart(2, '0')}-${parts[0].padStart(2, '0')}`;
+    }
+  }
+
+  return '';
+}
+
+export function matchesPeriodFilter(
+  dateStr: string | undefined,
+  mode: PeriodFilterMode,
+  monthValue: string,
+  rangeStart: string,
+  rangeEnd: string
+): boolean {
+  if (mode === 'all') return true;
+  const iso = normalizeIsoDate(dateStr);
+  if (!iso) return false;
+
+  if (mode === 'month') {
+    if (!monthValue) return true;
+    return iso.startsWith(monthValue);
+  }
+
+  if (mode === 'range') {
+    if (rangeStart && iso < rangeStart) return false;
+    if (rangeEnd && iso > rangeEnd) return false;
+    return true;
+  }
+
+  return true;
+}
+
+export function formatPeriodInfo(
+  mode: PeriodFilterMode,
+  monthValue: string,
+  rangeStart: string,
+  rangeEnd: string
+): { label: string; fileSuffix: string } {
+  if (mode === 'month' && monthValue) {
+    const [year, monthStr] = monthValue.split('-');
+    const monthIdx = Number(monthStr) - 1;
+    const monthName = MONTH_NAMES_ID[monthIdx] || monthStr;
+    return {
+      label: `Bulan ${monthName} ${year}`,
+      fileSuffix: monthValue,
+    };
+  }
+
+  if (mode === 'range' && (rangeStart || rangeEnd)) {
+    const startLabel = rangeStart || 'Awal';
+    const endLabel = rangeEnd || 'Akhir';
+    return {
+      label: `${startLabel} s/d ${endLabel}`,
+      fileSuffix: `${startLabel}_sd_${endLabel}`,
+    };
+  }
+
+  const today = new Date().toISOString().slice(0, 10);
+  return {
+    label: 'Semua Periode',
+    fileSuffix: today,
+  };
+}
+
+export function exportToExcel(
+  data: ExportItem[],
+  fileNamePrefix = 'Riwayat_Peminjaman_Fasilitas',
+  fileSuffix?: string
+) {
   if (!data || data.length === 0) {
-    alert('Tidak ada data untuk diekspor ke Excel.');
+    alert('Tidak ada data pada periode ini untuk diekspor ke Excel.');
     return;
   }
 
@@ -78,17 +188,19 @@ export function exportToExcel(data: ExportItem[], fileNamePrefix = 'Riwayat_Pemi
   const workbook = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(workbook, worksheet, 'Riwayat Peminjaman');
 
-  const today = new Date().toISOString().slice(0, 10);
-  XLSX.writeFile(workbook, `${fileNamePrefix}_${today}.xlsx`);
+  const suffix = fileSuffix || new Date().toISOString().slice(0, 10);
+  XLSX.writeFile(workbook, `${fileNamePrefix}_${suffix}.xlsx`);
 }
 
 export function exportToPDF(
   data: ExportItem[],
   fileNamePrefix = 'Riwayat_Peminjaman_Fasilitas',
-  title = 'Laporan Riwayat Peminjaman Mobil Dinas & Ruangan Rapat'
+  title = 'Laporan Riwayat Peminjaman Mobil Dinas & Ruangan Rapat',
+  periodLabel?: string,
+  fileSuffix?: string
 ) {
   if (!data || data.length === 0) {
-    alert('Tidak ada data untuk diekspor ke PDF.');
+    alert('Tidak ada data pada periode ini untuk diekspor ke PDF.');
     return;
   }
 
@@ -107,7 +219,8 @@ export function exportToPDF(
   doc.setFontSize(8.5);
   doc.setTextColor(100, 100, 100);
   const now = new Date().toLocaleString('id-ID');
-  doc.text(`Dicetak pada: ${now} | Total: ${data.length} data transaksi`, 14, 27);
+  const periodText = periodLabel ? `Periode: ${periodLabel} | ` : '';
+  doc.text(`${periodText}Dicetak pada: ${now} | Total: ${data.length} data transaksi`, 14, 27);
 
   doc.setDrawColor(0, 91, 170);
   doc.setLineWidth(0.6);
@@ -178,12 +291,14 @@ export function exportToPDF(
           cellData.cell.styles.textColor = [239, 68, 68];
         } else if (val === 'Menunggu') {
           cellData.cell.styles.textColor = [217, 119, 6];
+        } else if (val === 'Dibatalkan') {
+          cellData.cell.styles.textColor = [100, 116, 139];
         }
       }
     },
     margin: { left: 14, right: 14 },
   });
 
-  const today = new Date().toISOString().slice(0, 10);
-  doc.save(`${fileNamePrefix}_${today}.pdf`);
+  const suffix = fileSuffix || new Date().toISOString().slice(0, 10);
+  doc.save(`${fileNamePrefix}_${suffix}.pdf`);
 }

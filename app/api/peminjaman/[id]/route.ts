@@ -14,7 +14,7 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
       return NextResponse.json({ success: true });
     }
 
-    const validStatuses = ['Menunggu', 'Disetujui', 'Selesai', 'Ditolak'];
+    const validStatuses = ['Menunggu', 'Disetujui', 'Selesai', 'Ditolak', 'Dibatalkan'];
     if (!status || !validStatuses.includes(status)) {
       return NextResponse.json({ error: 'Status tidak valid' }, { status: 400 });
     }
@@ -58,7 +58,7 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
 
     const pinjam = result.rows[0];
 
-    if (status === 'Selesai' || status === 'Ditolak') {
+    if (status === 'Selesai' || status === 'Ditolak' || status === 'Dibatalkan') {
       if (pinjam.car_id) {
         await pool.query('UPDATE cars SET status = $1 WHERE id = $2', ['Tersedia', pinjam.car_id]);
       } else if (pinjam.plate_number) {

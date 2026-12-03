@@ -142,6 +142,11 @@ export default function RoomDisplayPage({
       `Rapat ${formatDivisionLabel(activeBooking.division, activeBooking.borrower_name)}`
     : '';
 
+  const nextToday =
+    activeBooking && upcoming && todayIso && upcoming.start_date === todayIso
+      ? upcoming
+      : null;
+
   const isRoomUnavailable =
     room?.status === 'Perawatan' || room?.status === 'Tidak Tersedia';
 
@@ -393,6 +398,30 @@ export default function RoomDisplayPage({
                 {activeBooking.start_time} – {activeBooking.end_time}
               </div>
             </div>
+
+            {nextToday && (
+              <div
+                style={{
+                  background: 'rgba(11, 42, 74, 0.48)',
+                  WebkitBackdropFilter: 'blur(10px)',
+                  backdropFilter: 'blur(10px)',
+                  border: '1px solid rgba(255, 255, 255, 0.38)',
+                  borderRadius: '99px',
+                  padding: '7px 20px',
+                  color: '#ffffff',
+                  fontWeight: 600,
+                  fontSize: 'clamp(13px, 1.7vw, 20px)',
+                  textShadow: '0 1px 4px rgba(0, 0, 0, 0.4)',
+                }}
+              >
+                Selanjutnya: {nextToday.start_time} – {nextToday.end_time} (
+                {formatDivisionLabel(
+                  nextToday.division,
+                  nextToday.borrower_name
+                )}
+                )
+              </div>
+            )}
 
             <div
               className="italic font-semibold text-white"

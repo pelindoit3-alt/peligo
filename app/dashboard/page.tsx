@@ -24,6 +24,7 @@ import { INITIAL_CARS, CarData } from '../data/cars';
 import { INITIAL_ROOMS, RoomData } from '../data/rooms';
 import { getSession, clearSession, SessionUser } from '../lib/auth';
 import BottomNav, { BottomNavItem } from '../components/BottomNav';
+import RoomDailyTimeline from '../components/RoomDailyTimeline';
 
 interface CarBookingRecord {
   id: string;
@@ -92,7 +93,7 @@ function parseDateTime(dateStr?: string, timeStr: string = '17:00'): Date | null
       }
     }
     const time = timeStr && timeStr !== '-' ? timeStr.trim() : '17:00';
-    const parsed = new Date(`${formattedDate}T${time}:00`);
+    const parsed = new Date(`${formattedDate}T${time}:00+08:00`);
     return isNaN(parsed.getTime()) ? null : parsed;
   } catch {
     return null;
@@ -547,6 +548,13 @@ export default function DashboardPage() {
                 Pilih ruangan rapat dan jadwal yang diinginkan. Sistem otomatis mencegah bentrok jam.
               </p>
             </div>
+
+            {/* Tabel Timeline Harian Ruangan (07:00 - 23:00 WITA) */}
+            <RoomDailyTimeline
+              rooms={rooms}
+              bookings={roomBookings}
+              todayIso={todayIso}
+            />
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-5">
               {rooms.map((room) => {

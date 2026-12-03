@@ -8,7 +8,7 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
     const body = await request.json();
     const { status, notes } = body;
 
-    const validStatuses = ['Menunggu', 'Disetujui', 'Selesai', 'Ditolak'];
+    const validStatuses = ['Menunggu', 'Disetujui', 'Selesai', 'Ditolak', 'Dibatalkan'];
     if (!status || !validStatuses.includes(status)) {
       return NextResponse.json({ error: 'Status tidak valid' }, { status: 400 });
     }

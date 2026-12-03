@@ -21,10 +21,22 @@ import {
   Archive,
   SlidersHorizontal,
   ChevronDown,
+  MessageCircle,
 } from 'lucide-react';
 import { getSession, clearSession } from '../lib/auth';
-import { exportToExcel, exportToPDF, ExportItem } from '../lib/exportUtils';
+import {
+  exportToExcel,
+  exportToPDF,
+  ExportItem,
+  PeriodFilterMode,
+  getCurrentMonthValue,
+  matchesPeriodFilter,
+  formatPeriodInfo,
+} from '../lib/exportUtils';
 import BottomNav, { BottomNavItem } from '../components/BottomNav';
+import PeriodFilterBar from '../components/PeriodFilterBar';
+
+type AdminBookingStatus = 'Menunggu' | 'Disetujui' | 'Selesai' | 'Ditolak' | 'Dibatalkan';
 
 interface ApiCarBooking {
   id: string;
@@ -43,7 +55,7 @@ interface ApiCarBooking {
   destination: string;
   purpose?: string;
   driver_option?: string;
-  status: 'Menunggu' | 'Disetujui' | 'Selesai' | 'Ditolak';
+  status: AdminBookingStatus;
   request_date?: string;
   notes?: string;
 }
@@ -65,7 +77,7 @@ interface ApiRoomBooking {
   participants?: number;
   agenda: string;
   notes?: string;
-  status: 'Menunggu' | 'Disetujui' | 'Selesai' | 'Ditolak';
+  status: AdminBookingStatus;
   request_date?: string;
 }
 
@@ -98,9 +110,77 @@ export interface AdminReservation {
   destinationOrAgenda: string;
   purposeOrNotes: string;
   driverOrParticipants: string;
-  status: 'Menunggu' | 'Disetujui' | 'Selesai' | 'Ditolak';
+  status: AdminBookingStatus;
   requestDate: string;
   requestTimestamp: number;
+}
+
+function normalizeWhatsAppPhone(phone?: string): string | null {
+  if (!phone || phone.trim() === '-') return null;
+  const digits = phone.replace(/\D/g, '');
+  if (digits.length < 8) return null;
+  if (digits.startsWith('0')) return `62${digits.slice(1)}`;
+  if (digits.startsWith('62')) return digits;
+  if (digits.startsWith('8')) return `62${digits}`;
+  return digits;
+}
+
+function buildWhatsAppNotifyUrl(
+  item: AdminReservation,
+  statusOverride?: AdminBookingStatus
+): string | null {
+  const waPhone = normalizeWhatsAppPhone(item.phone);
+  if (!waPhone) return null;
+
+  const status = statusOverride || item.status;
+  const isRoom = item.category === 'Ruangan Rapat';
+  const facilityLine = isRoom
+    ? item.facilityName
+    : `${item.facilityName} (${item.facilityMeta})`;
+  const timeLine =
+    item.endTime && item.endTime !== '-'
+      ? `${item.startTime} - ${item.endTime} WITA`
+      : `${item.startTime} WITA`;
+  const agendaLabel = isRoom ? 'Agenda Rapat' : 'Tujuan';
+
+  let message = '';
+  if (status === 'Disetujui') {
+    message = [
+      `Halo *${item.borrowerName}*,`,
+      `Pengajuan peminjaman *${item.category}* Anda di PLORA telah *DISETUJUI*.`,
+      '',
+      `• No. Reservasi: ${item.id}`,
+      `• Fasilitas: ${facilityLine}`,
+      `• Tanggal: ${item.startDate}`,
+      `• Waktu: ${timeLine}`,
+      `• ${agendaLabel}: ${item.destinationOrAgenda}`,
+      '',
+      'Terima kasih.',
+      'Admin PLORA — PT Pelindo (Persero) Sub Regional Kalimantan',
+    ].join('\n');
+  } else if (status === 'Ditolak') {
+    message = [
+      `Halo *${item.borrowerName}*,`,
+      `Mohon maaf, pengajuan peminjaman *${item.category}* Anda di PLORA saat ini *DITOLAK*.`,
+      '',
+      `• No. Reservasi: ${item.id}`,
+      `• Fasilitas: ${facilityLine}`,
+      `• Tanggal: ${item.startDate} (${timeLine})`,
+      `• ${agendaLabel}: ${item.destinationOrAgenda}`,
+      '',
+      'Silakan hubungi Admin atau ajukan ulang jadwal lainnya. Terima kasih.',
+      'Admin PLORA — PT Pelindo (Persero) Sub Regional Kalimantan',
+    ].join('\n');
+  } else {
+    message = [
+      `Halo *${item.borrowerName}*,`,
+      `Status peminjaman *${item.category}* (${facilityLine}) No. *${item.id}* telah diperbarui menjadi *${status.toUpperCase()}*.`,
+      '',
+      'Terima kasih telah menggunakan PLORA.',
+    ].join('\n');
+  }
+
+  return `https://wa.me/${waPhone}?text=${encodeURIComponent(message)}`;
 }
 
 export default function AdminPage() {
@@ -108,17 +188,30 @@ export default function AdminPage() {
   const [isAuthorized, setIsAuthorized] = useState(false);
   const [adminTab, setAdminTab] = useState<'persetujuan' | 'archive' | 'user'>('persetujuan');
   const [categoryFilter, setCategoryFilter] = useState<'Semua' | 'Mobil Dinas' | 'Ruangan Rapat'>('Semua');
-  const [archiveStatusFilter, setArchiveStatusFilter] = useState<'Semua' | 'Menunggu' | 'Disetujui' | 'Selesai' | 'Ditolak'>('Semua');
+  const [archiveStatusFilter, setArchiveStatusFilter] = useState<'Semua' | AdminBookingStatus>('Semua');
   const [searchQuery, setSearchQuery] = useState('');
+  const [periodMode, setPeriodMode] = useState<PeriodFilterMode>('all');
+  const [periodMonth, setPeriodMonth] = useState<string>(() => getCurrentMonthValue());
+  const [periodStart, setPeriodStart] = useState<string>('');
+  const [periodEnd, setPeriodEnd] = useState<string>('');
 
   const [reservations, setReservations] = useState<AdminReservation[]>([]);
   const [users, setUsers] = useState<ApiUser[]>([]);
   const [selectedDetail, setSelectedDetail] = useState<AdminReservation | null>(null);
-  const [alertMessage, setAlertMessage] = useState<{ type: 'success' | 'danger'; text: string } | null>(null);
+  const [alertMessage, setAlertMessage] = useState<{
+    type: 'success' | 'danger';
+    text: string;
+    waUrl?: string | null;
+    waBorrower?: string;
+  } | null>(null);
 
-  const showAlert = (type: 'success' | 'danger', text: string) => {
-    setAlertMessage({ type, text });
-    setTimeout(() => setAlertMessage(null), 4000);
+  const showAlert = (
+    type: 'success' | 'danger',
+    text: string,
+    waUrl?: string | null,
+    waBorrower?: string
+  ) => {
+    setAlertMessage({ type, text, waUrl, waBorrower });
   };
 
   const fetchAllData = useCallback(async () => {
@@ -251,12 +344,29 @@ export default function AdminPage() {
         setSelectedDetail({ ...selectedDetail, status: nextStatus });
       }
 
+      const waUrl = buildWhatsAppNotifyUrl(item, nextStatus);
+
       if (nextStatus === 'Disetujui') {
-        showAlert('success', `Pengajuan ${item.id} (${item.facilityName}) DISETUJUI.`);
+        showAlert(
+          'success',
+          `Pengajuan ${item.id} (${item.facilityName}) DISETUJUI.`,
+          waUrl,
+          item.borrowerName
+        );
       } else if (nextStatus === 'Ditolak') {
-        showAlert('danger', `Pengajuan ${item.id} (${item.facilityName}) DITOLAK.`);
+        showAlert(
+          'danger',
+          `Pengajuan ${item.id} (${item.facilityName}) DITOLAK.`,
+          waUrl,
+          item.borrowerName
+        );
       } else {
-        showAlert('success', `Peminjaman ${item.facilityName} (${item.id}) telah SELESAI.`);
+        showAlert(
+          'success',
+          `Peminjaman ${item.facilityName} (${item.id}) telah SELESAI.`,
+          waUrl,
+          item.borrowerName
+        );
       }
     } catch {
       showAlert('danger', 'Terjadi kesalahan jaringan saat memperbarui status.');
@@ -337,6 +447,13 @@ export default function AdminPage() {
     return reservations.filter((r) => {
       const matchCat = categoryFilter === 'Semua' || r.category === categoryFilter;
       const matchStatus = archiveStatusFilter === 'Semua' || r.status === archiveStatusFilter;
+      const matchPeriod = matchesPeriodFilter(
+        r.startDate,
+        periodMode,
+        periodMonth,
+        periodStart,
+        periodEnd
+      );
       const matchSearch =
         !q ||
         r.id.toLowerCase().includes(q) ||
@@ -344,9 +461,23 @@ export default function AdminPage() {
         r.facilityName.toLowerCase().includes(q) ||
         r.facilityMeta.toLowerCase().includes(q) ||
         r.destinationOrAgenda.toLowerCase().includes(q);
-      return matchCat && matchStatus && matchSearch;
+      return matchCat && matchStatus && matchPeriod && matchSearch;
     });
-  }, [reservations, categoryFilter, archiveStatusFilter, searchQuery]);
+  }, [
+    reservations,
+    categoryFilter,
+    archiveStatusFilter,
+    searchQuery,
+    periodMode,
+    periodMonth,
+    periodStart,
+    periodEnd,
+  ]);
+
+  const periodInfo = useMemo(
+    () => formatPeriodInfo(periodMode, periodMonth, periodStart, periodEnd),
+    [periodMode, periodMonth, periodStart, periodEnd]
+  );
 
   const toExportItems = (list: AdminReservation[]): ExportItem[] =>
     list.map((r) => ({
@@ -440,21 +571,45 @@ export default function AdminPage() {
           </button>
         </header>
 
-        {/* Alert Toast */}
+        {/* Alert Toast + 1-Click WhatsApp Notification */}
         {alertMessage && (
           <div
-            className={`p-3.5 rounded-2xl flex items-center gap-2.5 text-xs font-bold border shadow-xs ${
+            className={`p-3.5 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs font-bold border shadow-xs ${
               alertMessage.type === 'success'
                 ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
                 : 'bg-red-50 text-red-800 border-red-200'
             }`}
           >
-            {alertMessage.type === 'success' ? (
-              <CheckCircle2 size={17} className="text-emerald-600 shrink-0" />
-            ) : (
-              <AlertCircle size={17} className="text-red-600 shrink-0" />
-            )}
-            <span>{alertMessage.text}</span>
+            <div className="flex items-center gap-2.5">
+              {alertMessage.type === 'success' ? (
+                <CheckCircle2 size={17} className="text-emerald-600 shrink-0" />
+              ) : (
+                <AlertCircle size={17} className="text-red-600 shrink-0" />
+              )}
+              <span>{alertMessage.text}</span>
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              {alertMessage.waUrl && (
+                <a
+                  href={alertMessage.waUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs transition-colors"
+                >
+                  <MessageCircle size={14} />
+                  <span>Kirim Info ke WA {alertMessage.waBorrower || 'Peminjam'}</span>
+                </a>
+              )}
+              <button
+                type="button"
+                aria-label="Tutup notifikasi"
+                onClick={() => setAlertMessage(null)}
+                className="p-1.5 rounded-lg hover:bg-black/5 cursor-pointer"
+              >
+                <X size={15} />
+              </button>
+            </div>
           </div>
         )}
 
@@ -647,14 +802,27 @@ export default function AdminPage() {
                             </button>
                           </>
                         ) : (
-                          <button
-                            type="button"
-                            onClick={() => updateReservationStatus(req, 'Selesai')}
-                            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs cursor-pointer"
-                          >
-                            <Check size={14} strokeWidth={3} />
-                            <span>Tandai Selesai</span>
-                          </button>
+                          <>
+                            {buildWhatsAppNotifyUrl(req) && (
+                              <a
+                                href={buildWhatsAppNotifyUrl(req) || '#'}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-xs font-bold"
+                              >
+                                <MessageCircle size={14} />
+                                <span>Info WA</span>
+                              </a>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => updateReservationStatus(req, 'Selesai')}
+                              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs cursor-pointer"
+                            >
+                              <Check size={14} strokeWidth={3} />
+                              <span>Tandai Selesai</span>
+                            </button>
+                          </>
                         )}
                       </div>
                     </article>
@@ -693,9 +861,7 @@ export default function AdminPage() {
                     aria-label="Filter status arsip"
                     value={archiveStatusFilter}
                     onChange={(e) =>
-                      setArchiveStatusFilter(
-                        e.target.value as 'Semua' | 'Menunggu' | 'Disetujui' | 'Selesai' | 'Ditolak'
-                      )
+                      setArchiveStatusFilter(e.target.value as 'Semua' | AdminBookingStatus)
                     }
                     className={`appearance-none pl-8 pr-8 py-2.5 rounded-xl text-xs font-bold border shadow-2xs cursor-pointer focus:outline-none focus:border-blue-500 transition-colors ${
                       archiveStatusFilter === 'Semua'
@@ -708,6 +874,7 @@ export default function AdminPage() {
                     <option value="Disetujui">Disetujui</option>
                     <option value="Selesai">Selesai</option>
                     <option value="Ditolak">Ditolak</option>
+                    <option value="Dibatalkan">Dibatalkan</option>
                   </select>
                   <ChevronDown
                     size={14}
@@ -721,7 +888,13 @@ export default function AdminPage() {
               <div className="flex flex-wrap items-center gap-2 shrink-0">
                 <button
                   type="button"
-                  onClick={() => exportToExcel(toExportItems(archiveList), 'Riwayat_Peminjaman_Admin')}
+                  onClick={() =>
+                    exportToExcel(
+                      toExportItems(archiveList),
+                      'Riwayat_Peminjaman_Admin',
+                      periodInfo.fileSuffix
+                    )
+                  }
                   className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 px-3 py-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 rounded-xl text-xs font-bold cursor-pointer"
                 >
                   <FileSpreadsheet size={14} />
@@ -733,7 +906,9 @@ export default function AdminPage() {
                     exportToPDF(
                       toExportItems(archiveList),
                       'Riwayat_Peminjaman_Admin',
-                      'Laporan Rekapitulasi Mobil Dinas & Ruangan Rapat'
+                      'Laporan Rekapitulasi Mobil Dinas & Ruangan Rapat',
+                      periodInfo.label,
+                      periodInfo.fileSuffix
                     )
                   }
                   className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 px-3 py-2 bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 rounded-xl text-xs font-bold cursor-pointer"
@@ -751,6 +926,24 @@ export default function AdminPage() {
                 </button>
               </div>
             </div>
+
+            {/* Filter Periode (Bulan / Rentang Tanggal) untuk Rekap & Export */}
+            <PeriodFilterBar
+              mode={periodMode}
+              monthValue={periodMonth}
+              rangeStart={periodStart}
+              rangeEnd={periodEnd}
+              totalCount={archiveList.length}
+              onModeChange={setPeriodMode}
+              onMonthChange={setPeriodMonth}
+              onRangeStartChange={setPeriodStart}
+              onRangeEndChange={setPeriodEnd}
+              onReset={() => {
+                setPeriodMode('all');
+                setPeriodStart('');
+                setPeriodEnd('');
+              }}
+            />
 
             {/* Mobile Card List */}
             <div className="space-y-3 md:hidden">
@@ -856,6 +1049,8 @@ export default function AdminPage() {
                                   ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
                                   : r.status === 'Selesai'
                                   ? 'bg-blue-50 text-blue-700 border-blue-200'
+                                  : r.status === 'Dibatalkan'
+                                  ? 'bg-slate-100 text-slate-600 border-slate-200'
                                   : 'bg-red-50 text-red-700 border-red-200'
                               }`}
                             >
@@ -993,6 +1188,18 @@ export default function AdminPage() {
               >
                 Tutup
               </button>
+              {selectedDetail.status !== 'Menunggu' &&
+                buildWhatsAppNotifyUrl(selectedDetail) && (
+                  <a
+                    href={buildWhatsAppNotifyUrl(selectedDetail) || '#'}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold"
+                  >
+                    <MessageCircle size={14} />
+                    <span>Kirim Info ke WA</span>
+                  </a>
+                )}
               {selectedDetail.status === 'Menunggu' && (
                 <>
                   <button

@@ -17,13 +17,27 @@ import {
   Users,
   SlidersHorizontal,
   ChevronDown,
+  XCircle,
+  CheckCircle2,
 } from 'lucide-react';
-import { getSession, clearSession } from '../lib/auth';
-import { exportToExcel, exportToPDF, ExportItem } from '../lib/exportUtils';
+import { getSession, clearSession, SessionUser } from '../lib/auth';
+import {
+  exportToExcel,
+  exportToPDF,
+  ExportItem,
+  PeriodFilterMode,
+  getCurrentMonthValue,
+  matchesPeriodFilter,
+  formatPeriodInfo,
+} from '../lib/exportUtils';
 import BottomNav, { BottomNavItem } from '../components/BottomNav';
+import PeriodFilterBar from '../components/PeriodFilterBar';
+
+type BookingStatus = 'Menunggu' | 'Disetujui' | 'Selesai' | 'Ditolak' | 'Dibatalkan';
 
 interface ApiCarBooking {
   id: string;
+  user_id?: string | null;
   borrower_name?: string;
   division?: string;
   car_name: string;
@@ -36,12 +50,13 @@ interface ApiCarBooking {
   destination: string;
   purpose?: string;
   driver_option?: string;
-  status: 'Menunggu' | 'Disetujui' | 'Selesai' | 'Ditolak';
+  status: BookingStatus;
   request_date?: string;
 }
 
 interface ApiRoomBooking {
   id: string;
+  user_id?: string | null;
   borrower_name?: string;
   division?: string;
   room_name: string;
@@ -54,12 +69,13 @@ interface ApiRoomBooking {
   participants?: number;
   agenda: string;
   notes?: string;
-  status: 'Menunggu' | 'Disetujui' | 'Selesai' | 'Ditolak';
+  status: BookingStatus;
   request_date?: string;
 }
 
 export interface RiwayatItem {
   id: string;
+  userId?: string | null;
   category: 'Mobil Dinas' | 'Ruangan Rapat';
   borrowerName: string;
   division: string;
@@ -73,27 +89,54 @@ export interface RiwayatItem {
   destinationOrAgenda: string;
   detailInfo: string;
   participantsOrDriver: string;
-  status: 'Menunggu' | 'Disetujui' | 'Selesai' | 'Ditolak';
+  status: BookingStatus;
   requestTimestamp: number;
   requestDateLabel: string;
+}
+
+function parseStartDateTimeWita(dateStr?: string, timeStr?: string): number | null {
+  if (!dateStr || dateStr === '-') return null;
+  let formatted = dateStr.trim();
+  if (formatted.includes('/')) {
+    const parts = formatted.split('/');
+    if (parts.length === 3) {
+      formatted =
+        parts[0].length === 4
+          ? `${parts[0]}-${parts[1].padStart(2, '0')}-${parts[2].padStart(2, '0')}`
+          : `${parts[2]}-${parts[1].padStart(2, '0')}-${parts[0].padStart(2, '0')}`;
+    }
+  }
+  const time = timeStr && timeStr !== '-' ? timeStr.trim() : '00:00';
+  const dt = new Date(`${formatted}T${time}:00+08:00`);
+  return isNaN(dt.getTime()) ? null : dt.getTime();
 }
 
 export default function RiwayatPage() {
   const router = useRouter();
   const [categoryTab, setCategoryTab] = useState<'Semua' | 'Mobil Dinas' | 'Ruangan Rapat'>('Semua');
-  const [statusTab, setStatusTab] = useState<'Semua' | 'Menunggu' | 'Disetujui' | 'Selesai' | 'Ditolak'>('Semua');
+  const [statusTab, setStatusTab] = useState<'Semua' | BookingStatus>('Semua');
   const [searchQuery, setSearchQuery] = useState('');
+  const [periodMode, setPeriodMode] = useState<PeriodFilterMode>('all');
+  const [periodMonth, setPeriodMonth] = useState<string>(() => getCurrentMonthValue());
+  const [periodStart, setPeriodStart] = useState<string>('');
+  const [periodEnd, setPeriodEnd] = useState<string>('');
   const [items, setItems] = useState<RiwayatItem[]>([]);
   const [isLoading, setIsLoading] = useState(true);
-  const [userRole, setUserRole] = useState<string | null>(null);
+  const [session, setSession] = useState<SessionUser | null>(null);
+  const [nowMs, setNowMs] = useState<number>(0);
+  const [cancellingId, setCancellingId] = useState<string | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
+
+  const userRole = session?.role ?? null;
 
   useEffect(() => {
     let active = true;
 
     async function fetchAllHistory() {
-      const session = getSession();
-      if (session && active) {
-        setUserRole(session.role);
+      const currentSession = getSession();
+      if (active) {
+        setSession(currentSession);
+        setNowMs(Date.now());
       }
 
       try {
@@ -110,6 +153,7 @@ export default function RiwayatPage() {
           for (const p of carJson.peminjaman as ApiCarBooking[]) {
             merged.push({
               id: p.id,
+              userId: p.user_id,
               category: 'Mobil Dinas',
               borrowerName: p.borrower_name || 'Staff',
               division: p.division || '-',
@@ -134,6 +178,7 @@ export default function RiwayatPage() {
           for (const b of roomJson.bookings as ApiRoomBooking[]) {
             merged.push({
               id: b.id,
+              userId: b.user_id,
               category: 'Ruangan Rapat',
               borrowerName: b.borrower_name || 'Staff',
               division: b.division || '-',
@@ -169,11 +214,86 @@ export default function RiwayatPage() {
     };
   }, []);
 
+  const canCancelItem = (item: RiwayatItem): boolean => {
+    if (!session) return false;
+    const isAdmin = session.role === 'Admin' || session.role === 'Superadmin';
+    const isOwner = Boolean(
+      (item.userId && session.id && item.userId === session.id) ||
+        (session.division &&
+          item.division &&
+          session.division.toLowerCase() === item.division.toLowerCase()) ||
+        (session.username &&
+          item.division &&
+          session.username.toLowerCase() === item.division.toLowerCase()) ||
+        (session.name &&
+          item.borrowerName &&
+          session.name.toLowerCase() === item.borrowerName.toLowerCase())
+    );
+    if (!isOwner && !isAdmin) return false;
+
+    if (item.status === 'Menunggu') return true;
+    if (item.status === 'Disetujui') {
+      const startMs = parseStartDateTimeWita(item.startDate, item.startTime);
+      if (startMs && nowMs > 0) {
+        return startMs > nowMs;
+      }
+    }
+    return false;
+  };
+
+  const handleCancelBooking = async (item: RiwayatItem) => {
+    if (
+      !confirm(
+        `Batalkan pengajuan ${item.facilityName} (${item.startDate} ${item.startTime})? Slot jadwal akan langsung terbuka kembali.`
+      )
+    ) {
+      return;
+    }
+
+    setCancellingId(`${item.category}-${item.id}`);
+    const endpoint =
+      item.category === 'Mobil Dinas'
+        ? `/api/peminjaman/${encodeURIComponent(item.id)}`
+        : `/api/room-bookings/${encodeURIComponent(item.id)}`;
+
+    try {
+      const res = await fetch(endpoint, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status: 'Dibatalkan' }),
+      });
+
+      if (!res.ok) {
+        alert('Gagal membatalkan pengajuan. Silakan coba lagi.');
+        return;
+      }
+
+      setItems((prev) =>
+        prev.map((i) =>
+          i.id === item.id && i.category === item.category ? { ...i, status: 'Dibatalkan' } : i
+        )
+      );
+      setToast(`Pengajuan ${item.id} (${item.facilityName}) berhasil dibatalkan.`);
+      setTimeout(() => setToast(null), 4000);
+    } catch {
+      alert('Terjadi kesalahan jaringan saat membatalkan pengajuan.');
+    } finally {
+      setCancellingId(null);
+    }
+  };
+
   const filteredItems = useMemo(() => {
     const q = searchQuery.toLowerCase();
     return items.filter((item) => {
       const matchCat = categoryTab === 'Semua' || item.category === categoryTab;
       const matchStatus = statusTab === 'Semua' || item.status === statusTab;
+      const matchPeriod = matchesPeriodFilter(
+        item.startDate,
+        periodMode,
+        periodMonth,
+        periodStart,
+        periodEnd
+      );
       const matchSearch =
         !q ||
         item.id.toLowerCase().includes(q) ||
@@ -182,9 +302,14 @@ export default function RiwayatPage() {
         item.facilityName.toLowerCase().includes(q) ||
         item.facilityMeta.toLowerCase().includes(q) ||
         item.destinationOrAgenda.toLowerCase().includes(q);
-      return matchCat && matchStatus && matchSearch;
+      return matchCat && matchStatus && matchPeriod && matchSearch;
     });
-  }, [items, categoryTab, statusTab, searchQuery]);
+  }, [items, categoryTab, statusTab, searchQuery, periodMode, periodMonth, periodStart, periodEnd]);
+
+  const periodInfo = useMemo(
+    () => formatPeriodInfo(periodMode, periodMonth, periodStart, periodEnd),
+    [periodMode, periodMonth, periodStart, periodEnd]
+  );
 
   const toExportItems = (): ExportItem[] =>
     filteredItems.map((i) => ({
@@ -216,6 +341,8 @@ export default function RiwayatPage() {
         return 'bg-blue-50 text-blue-700 border-blue-200';
       case 'Ditolak':
         return 'bg-red-50 text-red-700 border-red-200';
+      case 'Dibatalkan':
+        return 'bg-slate-100 text-slate-600 border-slate-200';
     }
   };
 
@@ -248,6 +375,13 @@ export default function RiwayatPage() {
   return (
     <div className="min-h-screen bg-[#eaf4fd] text-slate-900 font-sans pb-28 pt-5 px-4 sm:px-6">
       <div className="max-w-5xl mx-auto space-y-5">
+        {toast && (
+          <div className="fixed top-4 left-1/2 -translate-x-1/2 z-50 w-[calc(100%-2rem)] max-w-md bg-emerald-600 text-white px-4 py-3 rounded-2xl shadow-xl text-xs font-bold flex items-center gap-2">
+            <CheckCircle2 size={16} className="shrink-0" />
+            <span>{toast}</span>
+          </div>
+        )}
+
         {/* Header */}
         <div className="space-y-1">
           <p className="text-[11px] font-bold tracking-wider text-blue-600 uppercase">Arsip Aktivitas</p>
@@ -311,11 +445,7 @@ export default function RiwayatPage() {
               <select
                 aria-label="Filter status peminjaman"
                 value={statusTab}
-                onChange={(e) =>
-                  setStatusTab(
-                    e.target.value as 'Semua' | 'Menunggu' | 'Disetujui' | 'Selesai' | 'Ditolak'
-                  )
-                }
+                onChange={(e) => setStatusTab(e.target.value as 'Semua' | BookingStatus)}
                 className={`appearance-none pl-8 pr-8 py-2.5 rounded-xl text-xs font-bold border shadow-2xs cursor-pointer focus:outline-none focus:border-blue-500 transition-colors ${
                   statusTab === 'Semua'
                     ? 'bg-white border-slate-200 text-slate-700'
@@ -327,6 +457,7 @@ export default function RiwayatPage() {
                 <option value="Disetujui">Disetujui</option>
                 <option value="Selesai">Selesai</option>
                 <option value="Ditolak">Ditolak</option>
+                <option value="Dibatalkan">Dibatalkan</option>
               </select>
               <ChevronDown
                 size={14}
@@ -341,7 +472,9 @@ export default function RiwayatPage() {
             <div className="flex items-center gap-2 shrink-0">
               <button
                 type="button"
-                onClick={() => exportToExcel(toExportItems(), 'Riwayat_Peminjaman')}
+                onClick={() =>
+                  exportToExcel(toExportItems(), 'Riwayat_Peminjaman', periodInfo.fileSuffix)
+                }
                 className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 rounded-xl text-xs font-bold cursor-pointer"
               >
                 <FileSpreadsheet size={15} />
@@ -353,7 +486,9 @@ export default function RiwayatPage() {
                   exportToPDF(
                     toExportItems(),
                     'Riwayat_Peminjaman',
-                    'Laporan Riwayat Peminjaman Mobil Dinas & Ruangan Rapat'
+                    'Laporan Riwayat Peminjaman Mobil Dinas & Ruangan Rapat',
+                    periodInfo.label,
+                    periodInfo.fileSuffix
                   )
                 }
                 className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 rounded-xl text-xs font-bold cursor-pointer"
@@ -364,6 +499,24 @@ export default function RiwayatPage() {
             </div>
           )}
         </div>
+
+        {/* Filter Periode (Bulan / Rentang Tanggal) */}
+        <PeriodFilterBar
+          mode={periodMode}
+          monthValue={periodMonth}
+          rangeStart={periodStart}
+          rangeEnd={periodEnd}
+          totalCount={filteredItems.length}
+          onModeChange={setPeriodMode}
+          onMonthChange={setPeriodMonth}
+          onRangeStartChange={setPeriodStart}
+          onRangeEndChange={setPeriodEnd}
+          onReset={() => {
+            setPeriodMode('all');
+            setPeriodStart('');
+            setPeriodEnd('');
+          }}
+        />
 
         {/* Content List */}
         {isLoading ? (
@@ -453,6 +606,29 @@ export default function RiwayatPage() {
                       <p className="text-[11px] text-slate-500">{item.participantsOrDriver}</p>
                     </div>
                   </div>
+
+                  {canCancelItem(item) && (
+                    <div className="pt-3 border-t border-slate-100 flex items-center justify-between gap-2 flex-wrap">
+                      <span className="text-[11px] text-slate-400">
+                        {item.status === 'Menunggu'
+                          ? 'Belum diproses Admin — dapat dibatalkan kapan saja.'
+                          : 'Belum dimulai — dapat dibatalkan agar slot tersedia kembali.'}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={cancellingId === `${item.category}-${item.id}`}
+                        onClick={() => handleCancelBooking(item)}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-red-50 hover:bg-red-100 text-red-600 border border-red-200 text-xs font-bold transition-colors cursor-pointer disabled:opacity-50"
+                      >
+                        <XCircle size={14} />
+                        <span>
+                          {cancellingId === `${item.category}-${item.id}`
+                            ? 'Membatalkan...'
+                            : 'Batalkan Pengajuan'}
+                        </span>
+                      </button>
+                    </div>
+                  )}
                 </article>
               );
             })}
