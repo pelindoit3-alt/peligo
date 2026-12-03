@@ -24,7 +24,6 @@ import { INITIAL_CARS, CarData } from '../data/cars';
 import { INITIAL_ROOMS, RoomData } from '../data/rooms';
 import { getSession, clearSession, SessionUser } from '../lib/auth';
 import BottomNav, { BottomNavItem } from '../components/BottomNav';
-import RoomDailyTimeline from '../components/RoomDailyTimeline';
 
 interface CarBookingRecord {
   id: string;
@@ -292,6 +291,12 @@ export default function DashboardPage() {
       onClick: () => window.scrollTo({ top: 0, behavior: 'smooth' }),
     },
     {
+      id: 'jadwal',
+      label: 'Jadwal',
+      icon: <CalendarDays size={19} />,
+      onClick: () => router.push('/jadwal'),
+    },
+    {
       id: 'riwayat',
       label: 'Riwayat',
       icon: <History size={19} />,
@@ -543,18 +548,19 @@ export default function DashboardPage() {
         {/* ================= RUANGAN RAPAT TAB ================= */}
         {activeCategory === 'ruangan' && (
           <section className="space-y-4">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
               <p className="text-xs text-slate-500">
                 Pilih ruangan rapat dan jadwal yang diinginkan. Sistem otomatis mencegah bentrok jam.
               </p>
+              <Link
+                href="/jadwal"
+                className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-white hover:bg-blue-50 text-[#00529c] border border-blue-200 shadow-2xs text-xs font-bold transition-colors shrink-0"
+              >
+                <CalendarDays size={15} />
+                <span>Lihat Jadwal Ruangan</span>
+                <ArrowRight size={14} />
+              </Link>
             </div>
-
-            {/* Tabel Timeline Harian Ruangan (07:00 - 23:00 WITA) */}
-            <RoomDailyTimeline
-              rooms={rooms}
-              bookings={roomBookings}
-              todayIso={todayIso}
-            />
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-5">
               {rooms.map((room) => {

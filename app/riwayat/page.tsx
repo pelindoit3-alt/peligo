@@ -354,6 +354,12 @@ export default function RiwayatPage() {
       onClick: () => router.push('/dashboard'),
     },
     {
+      id: 'jadwal',
+      label: 'Jadwal',
+      icon: <Calendar size={19} />,
+      onClick: () => router.push('/jadwal'),
+    },
+    {
       id: 'riwayat',
       label: 'Riwayat',
       icon: <History size={19} />,
