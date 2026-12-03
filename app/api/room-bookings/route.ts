@@ -38,7 +38,7 @@ function parseDateTime(dateStr: string, timeStr: string = '17:00'): Date | null 
       }
     }
     const time = timeStr && timeStr !== '-' ? timeStr.trim() : '17:00';
-    const parsed = new Date(`${formattedDate}T${time}:00`);
+    const parsed = new Date(`${formattedDate}T${time}:00+08:00`);
     return isNaN(parsed.getTime()) ? null : parsed;
   } catch {
     return null;
@@ -64,7 +64,7 @@ export async function GET(request: NextRequest) {
     const now = new Date();
 
     for (const item of data) {
-      if ((item.status === 'Menunggu' || item.status === 'Disetujui') && item.end_date && item.end_date !== '-') {
+      if (item.status === 'Disetujui' && item.end_date && item.end_date !== '-') {
         const endDateTime = parseDateTime(item.end_date, item.end_time);
         if (endDateTime && now > endDateTime) {
           await pool.query('UPDATE peminjaman_ruangan SET status = $1 WHERE id = $2', ['Selesai', item.id]);

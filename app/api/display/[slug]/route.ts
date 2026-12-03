@@ -31,8 +31,8 @@ interface RoomBookingRow {
   request_date?: string;
 }
 
-// Ubah ke false saat production jika ingin display hanya aktif mulai 10 menit sebelum jam mulai
-const SHOW_IMMEDIATELY_ON_APPROVED = true;
+// Display aktif mulai 10 menit sebelum jam mulai hingga jam selesai (untuk booking berstatus Disetujui)
+const SHOW_IMMEDIATELY_ON_APPROVED = false;
 const LEAD_TIME_MINUTES = 10;
 
 function parseDateTime(dateStr?: string, timeStr: string = '17:00'): Date | null {
@@ -49,7 +49,7 @@ function parseDateTime(dateStr?: string, timeStr: string = '17:00'): Date | null
       }
     }
     const time = timeStr && timeStr !== '-' ? timeStr.trim() : '17:00';
-    const parsed = new Date(`${formattedDate}T${time}:00`);
+    const parsed = new Date(`${formattedDate}T${time}:00+08:00`);
     return isNaN(parsed.getTime()) ? null : parsed;
   } catch {
     return null;

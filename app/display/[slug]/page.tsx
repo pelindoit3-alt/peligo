@@ -2,7 +2,6 @@
 
 import React, { useState, useEffect, useCallback, use } from 'react';
 import Image from 'next/image';
-import { Clock, CalendarDays, CheckCircle2, MapPin } from 'lucide-react';
 
 interface DisplayRoom {
   id: string;
@@ -36,28 +35,6 @@ interface DisplayPayload {
   serverTime: string;
 }
 
-// Custom 3-person group icon matching the signage layout
-function GroupPeopleIcon() {
-  return (
-    <svg
-      className="w-12 h-12 sm:w-16 sm:h-16 lg:w-20 lg:h-20 text-[#00305e] shrink-0"
-      viewBox="0 0 64 48"
-      fill="currentColor"
-      aria-hidden="true"
-    >
-      {/* Center person */}
-      <circle cx="32" cy="13" r="8" />
-      <path d="M18 44v-4c0-7.73 6.27-14 14-14s14 6.27 14 14v4H18z" />
-      {/* Left person */}
-      <circle cx="13" cy="19" r="6" />
-      <path d="M3 44v-3c0-5.52 4.48-10 10-10 2.1 0 4.05.65 5.66 1.75A17.85 17.85 0 0014 44H3z" />
-      {/* Right person */}
-      <circle cx="51" cy="19" r="6" />
-      <path d="M61 44v-3c0-5.52-4.48-10-10-10-2.1 0-4.05.65-5.66 1.75A17.85 17.85 0 0150 44h11z" />
-    </svg>
-  );
-}
-
 function formatDivisionLabel(division?: string, borrowerName?: string): string {
   const cleanDiv = (division || '').trim();
   if (cleanDiv && cleanDiv !== '-') {
@@ -65,6 +42,14 @@ function formatDivisionLabel(division?: string, borrowerName?: string): string {
     return `Divisi ${cleanDiv}`;
   }
   return borrowerName || 'Unit Pelindo';
+}
+
+function getTodayIso(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
 }
 
 export default function RoomDisplayPage({
@@ -75,8 +60,9 @@ export default function RoomDisplayPage({
   const { slug } = use(params);
   const [data, setData] = useState<DisplayPayload | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [clockText, setClockText] = useState('');
+  const [clockText, setClockText] = useState('--.--');
   const [dateText, setDateText] = useState('');
+  const [todayIso, setTodayIso] = useState('');
 
   const fetchDisplay = useCallback(async () => {
     try {
@@ -110,17 +96,12 @@ export default function RoomDisplayPage({
     };
   }, [fetchDisplay]);
 
-  // Live clock every second
+  // Live clock every second (24-hour HH.MM format + Indonesian date)
   useEffect(() => {
     const updateClock = () => {
       const now = new Date();
-      setClockText(
-        now.toLocaleTimeString('id-ID', {
-          hour: '2-digit',
-          minute: '2-digit',
-          hour12: false,
-        })
-      );
+      const pad = (x: number) => String(x).padStart(2, '0');
+      setClockText(`${pad(now.getHours())}.${pad(now.getMinutes())}`);
       setDateText(
         now.toLocaleDateString('id-ID', {
           weekday: 'long',
@@ -129,6 +110,7 @@ export default function RoomDisplayPage({
           year: 'numeric',
         })
       );
+      setTodayIso(getTodayIso());
     };
     const t = setTimeout(updateClock, 0);
     const interval = setInterval(updateClock, 1000);
@@ -142,168 +124,411 @@ export default function RoomDisplayPage({
   const upcoming = data?.upcomingBookings?.[0] ?? null;
   const room = data?.room ?? null;
 
-  return (
-    <div className="h-screen w-screen bg-white text-[#00305e] font-sans relative overflow-hidden flex flex-col justify-between select-none">
-      {/* ================= TOP HEADER BAR ================= */}
-      <header className="relative z-20 w-full px-6 sm:px-10 lg:px-14 pt-5 sm:pt-7 flex flex-wrap items-center justify-between gap-4 shrink-0">
-        {/* Pelindo Logo + Room Name */}
-        <div className="flex items-center gap-4 sm:gap-5">
-          <div className="relative h-9 sm:h-12 lg:h-14 w-36 sm:w-48 lg:w-56 shrink-0">
-            <Image
-              src="/image/logo.png"
-              alt="Logo Pelindo"
-              fill
-              sizes="(max-width: 640px) 144px, (max-width: 1024px) 192px, 224px"
-              loading="eager"
-              className="object-contain object-left"
-            />
-          </div>
+  // Keep browser tab title synced with active room & meeting
+  useEffect(() => {
+    if (!room) return;
+    if (activeBooking) {
+      const titleAgenda =
+        activeBooking.agenda?.trim() ||
+        `Rapat ${formatDivisionLabel(activeBooking.division, activeBooking.borrower_name)}`;
+      document.title = `${room.name} – ${titleAgenda}`;
+    } else {
+      document.title = `${room.name} – Tersedia`;
+    }
+  }, [room, activeBooking]);
 
-          {room && (
-            <div className="hidden sm:flex flex-col border-l-2 border-[#29b6e6]/60 pl-4">
-              <span className="text-sm lg:text-lg font-extrabold text-[#00529c] leading-tight">
-                {room.name}
-              </span>
-              {room.location && (
-                <span className="text-xs lg:text-sm font-medium text-slate-500 flex items-center gap-1">
-                  <MapPin size={13} className="text-[#29b6e6]" />
-                  {room.location}
-                </span>
-              )}
-            </div>
-          )}
+  const activeTitle = activeBooking
+    ? activeBooking.agenda?.trim() ||
+      `Rapat ${formatDivisionLabel(activeBooking.division, activeBooking.borrower_name)}`
+    : '';
+
+  const isRoomUnavailable =
+    room?.status === 'Perawatan' || room?.status === 'Tidak Tersedia';
+
+  return (
+    <div
+      className="h-screen w-screen overflow-hidden relative flex flex-col select-none"
+      style={{
+        backgroundColor: '#f3f7fb',
+        color: '#0b2a4a',
+        fontFamily:
+          '"Segoe UI", system-ui, -apple-system, Roboto, Arial, sans-serif',
+        padding: 'clamp(16px, 3vw, 40px)',
+        paddingTop:
+          'calc(clamp(16px, 3vw, 40px) + env(safe-area-inset-top, 0px))',
+        paddingBottom:
+          'calc(clamp(16px, 3vw, 40px) + env(safe-area-inset-bottom, 0px))',
+      }}
+    >
+      {/* ================= BLURRED BACKGROUND PHOTO ================= */}
+      <div
+        aria-hidden="true"
+        className="fixed z-0 pointer-events-none"
+        style={{
+          inset: '-30px',
+          background:
+            "linear-gradient(#0b2a4a59, #0b2a4a59), url('/image/background.png') center / cover no-repeat",
+          filter: 'blur(7px)',
+        }}
+      />
+
+      {/* ================= TOP HEADER BAR ================= */}
+      <header
+        className="relative z-10 flex justify-between items-center gap-4 shrink-0"
+        style={{
+          background: '#ffffff',
+          borderRadius: '16px',
+          padding: '12px 22px',
+          boxShadow: '0 4px 0 #07467f40',
+        }}
+      >
+        <div className="flex items-center gap-3.5 min-w-0">
+          <Image
+            src="/image/logo.png"
+            alt="Pelindo"
+            width={276}
+            height={56}
+            loading="eager"
+            className="object-contain shrink-0 mix-blend-multiply"
+            style={{
+              height: 'clamp(34px, 6vw, 56px)',
+              width: 'auto',
+            }}
+          />
+          <span
+            className="truncate"
+            style={{
+              borderLeft: '2px solid #b9cbdc',
+              paddingLeft: '14px',
+              fontWeight: 600,
+              color: '#4b6580',
+              fontSize: 'clamp(13px, 1.8vw, 20px)',
+            }}
+          >
+            {room?.name || 'Ruang Rapat'}
+          </span>
         </div>
 
-        {/* Live Clock */}
-        <div className="ml-auto text-right">
-          <p className="text-xl sm:text-2xl lg:text-3xl font-black tracking-tight text-[#00305e] font-mono leading-none">
-            {clockText || '--:--'}
-          </p>
-          <p className="text-[11px] sm:text-xs lg:text-sm font-semibold text-slate-500 mt-0.5">
+        <div className="text-right shrink-0">
+          <b
+            className="block"
+            style={{
+              fontSize: 'clamp(28px, 5vw, 52px)',
+              fontVariantNumeric: 'tabular-nums',
+              lineHeight: 1,
+              fontWeight: 700,
+              color: '#0b2a4a',
+            }}
+          >
+            {clockText}
+          </b>
+          <small
+            className="block mt-1"
+            style={{
+              color: '#4b6580',
+              fontSize: 'clamp(12px, 1.6vw, 16px)',
+            }}
+          >
             {dateText}
-          </p>
+          </small>
         </div>
       </header>
 
-      {/* Mobile Room Name Pill */}
-      {room && (
-        <div className="sm:hidden relative z-20 px-6 pt-2">
-          <span className="inline-flex items-center gap-1.5 text-xs font-extrabold text-[#00529c] bg-sky-50 border border-sky-200 px-3 py-1 rounded-full">
-            {room.name}
-          </span>
-        </div>
-      )}
-
-      {/* ================= CENTER SIGNAGE CONTENT ================= */}
-      <main className="relative z-20 flex-1 min-h-0 flex flex-col items-center justify-center px-5 sm:px-10 lg:px-16 py-4 text-center">
+      {/* ================= CENTER DISPLAY CONTENT ================= */}
+      <main
+        className="relative z-10 flex-1 min-h-0 flex flex-col items-center justify-center text-center"
+        style={{
+          gap: 'clamp(16px, 3vw, 32px)',
+        }}
+      >
         {error ? (
-          <div className="max-w-lg bg-red-50 border border-red-200 rounded-3xl p-8 space-y-2">
-            <h1 className="text-xl sm:text-2xl font-extrabold text-red-700">{error}</h1>
-            <p className="text-sm text-red-600">
-              Pastikan URL ruangan rapat sudah benar (contoh: <code>/display/barito</code> atau <code>/display/martapura</code>).
+          <>
+            <div
+              className="max-w-full"
+              style={{
+                background: 'linear-gradient(135deg, #4aa8e066, #7fd6e855)',
+                WebkitBackdropFilter: 'blur(18px) saturate(140%)',
+                backdropFilter: 'blur(18px) saturate(140%)',
+                border: '1.5px solid #ffffff80',
+                color: '#ffffff',
+                borderRadius: '28px',
+                padding: 'clamp(24px, 5vw, 56px) clamp(28px, 7vw, 90px)',
+                boxShadow:
+                  '0 12px 40px #0b2a4a40, inset 0 1px 0 #ffffff80',
+                textShadow: '0 2px 8px #0b2a4a66',
+              }}
+            >
+              <em
+                className="inline-block not-italic uppercase font-semibold"
+                style={{
+                  fontSize: 'clamp(13px, 1.8vw, 20px)',
+                  letterSpacing: '0.14em',
+                  background: '#ffffff26',
+                  borderRadius: '99px',
+                  padding: '6px 16px',
+                  marginBottom: '14px',
+                }}
+              >
+                Perhatian
+              </em>
+              <h1
+                style={{
+                  fontSize: 'clamp(26px, 5vw, 56px)',
+                  lineHeight: 1.1,
+                  fontWeight: 800,
+                }}
+              >
+                {error}
+              </h1>
+            </div>
+            <div className="flex gap-3 flex-wrap justify-center">
+              <div
+                style={{
+                  background: '#e3eef8',
+                  border: '2px solid #c6d9ea',
+                  borderRadius: '99px',
+                  padding: '10px 22px',
+                  fontWeight: 700,
+                  fontSize: 'clamp(14px, 2vw, 22px)',
+                  color: '#0b2a4a',
+                }}
+              >
+                Cek URL: /display/barito atau /display/martapura
+              </div>
+            </div>
+          </>
+        ) : !data ? (
+          <div
+            className="max-w-full flex flex-col items-center gap-4"
+            style={{
+              background: 'linear-gradient(135deg, #4aa8e066, #7fd6e855)',
+              WebkitBackdropFilter: 'blur(18px) saturate(140%)',
+              backdropFilter: 'blur(18px) saturate(140%)',
+              border: '1.5px solid #ffffff80',
+              color: '#ffffff',
+              borderRadius: '28px',
+              padding: 'clamp(24px, 5vw, 48px) clamp(28px, 7vw, 72px)',
+              boxShadow: '0 12px 40px #0b2a4a40, inset 0 1px 0 #ffffff80',
+              textShadow: '0 2px 8px #0b2a4a66',
+            }}
+          >
+            <div className="w-10 h-10 border-4 border-white/80 border-t-transparent rounded-full animate-spin" />
+            <p className="text-lg sm:text-2xl font-bold">
+              Memuat status ruangan...
             </p>
           </div>
-        ) : !data ? (
-          <div className="flex flex-col items-center gap-3">
-            <div className="w-10 h-10 border-4 border-[#00529c] border-t-transparent rounded-full animate-spin" />
-            <p className="text-sm font-bold text-slate-400">Memuat status ruangan...</p>
-          </div>
         ) : activeBooking ? (
-          /* ================= STATE: SEDANG DIGUNAKAN ================= */
-          <div className="w-full max-w-6xl flex flex-col items-center space-y-6 sm:space-y-8">
-            {/* Hero Rounded Pill Banner — Pelindo Cyan + Deep Pelindo Navy */}
-            <div className="w-full bg-gradient-to-r from-[#24b6e8] via-[#34c3f2] to-[#24b6e8] rounded-[2rem] sm:rounded-[2.5rem] px-6 sm:px-12 py-6 sm:py-8 lg:py-10 shadow-xl shadow-sky-500/20 border-2 border-[#7ad8f7]">
-              <h1 className="text-2xl sm:text-4xl md:text-5xl xl:text-6xl font-black tracking-tight text-[#002855] leading-tight">
+          /* ================= STATE: SEDANG / SEGERA DIGUNAKAN ================= */
+          <>
+            <div
+              className="max-w-full"
+              style={{
+                background: 'linear-gradient(135deg, #4aa8e066, #7fd6e855)',
+                WebkitBackdropFilter: 'blur(18px) saturate(140%)',
+                backdropFilter: 'blur(18px) saturate(140%)',
+                border: '1.5px solid #ffffff80',
+                color: '#ffffff',
+                borderRadius: '28px',
+                padding: 'clamp(24px, 5vw, 56px) clamp(28px, 7vw, 90px)',
+                boxShadow:
+                  '0 12px 40px #0b2a4a40, inset 0 1px 0 #ffffff80',
+                textShadow: '0 2px 8px #0b2a4a66',
+              }}
+            >
+              <em
+                className="inline-block not-italic uppercase font-semibold"
+                style={{
+                  fontSize: 'clamp(13px, 1.8vw, 20px)',
+                  letterSpacing: '0.14em',
+                  background: '#ffffff26',
+                  borderRadius: '99px',
+                  padding: '6px 16px',
+                  marginBottom: '14px',
+                }}
+              >
                 {activeBooking.isStartingSoon
-                  ? 'Ruang Rapat Segera Digunakan'
-                  : 'Ruang Rapat Sedang Digunakan'}
+                  ? 'Segera Digunakan'
+                  : 'Sedang Digunakan'}
+              </em>
+              <h1
+                className="break-words"
+                style={{
+                  fontSize: 'clamp(32px, 7vw, 84px)',
+                  lineHeight: 1.05,
+                  fontWeight: 800,
+                }}
+              >
+                {activeTitle}
               </h1>
             </div>
 
-            {/* Borrower / Division Row */}
-            <div className="flex flex-col items-center space-y-3 sm:space-y-4">
-              <div className="flex items-center justify-center gap-4 sm:gap-6 flex-wrap">
-                <GroupPeopleIcon />
-                <p className="text-2xl sm:text-4xl lg:text-5xl font-extrabold text-[#00305e] tracking-tight">
-                  Oleh : {formatDivisionLabel(activeBooking.division, activeBooking.borrower_name)}
-                </p>
-              </div>
-
-              {/* Meeting Time & Agenda Pill */}
-              <div className="flex flex-wrap items-center justify-center gap-2 sm:gap-3 pt-1">
-                <span className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-[#eaf6fc] border border-[#b9e5f8] text-[#00529c] text-xs sm:text-base lg:text-lg font-bold">
-                  <Clock size={18} className="text-[#0068b5]" />
-                  {activeBooking.start_time} – {activeBooking.end_time}
-                </span>
-                {activeBooking.agenda && (
-                  <span className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-slate-50 border border-slate-200 text-slate-700 text-xs sm:text-base lg:text-lg font-semibold max-w-xl truncate">
-                    {activeBooking.agenda}
-                  </span>
+            <div className="flex gap-3 flex-wrap justify-center">
+              <div
+                style={{
+                  background: '#e3eef8',
+                  border: '2px solid #c6d9ea',
+                  borderRadius: '99px',
+                  padding: '10px 22px',
+                  fontWeight: 700,
+                  fontSize: 'clamp(16px, 2.4vw, 28px)',
+                  color: '#0b2a4a',
+                }}
+              >
+                {formatDivisionLabel(
+                  activeBooking.division,
+                  activeBooking.borrower_name
                 )}
               </div>
+              <div
+                style={{
+                  background: '#e3eef8',
+                  border: '2px solid #c6d9ea',
+                  borderRadius: '99px',
+                  padding: '10px 22px',
+                  fontWeight: 700,
+                  fontSize: 'clamp(16px, 2.4vw, 28px)',
+                  color: '#0b2a4a',
+                }}
+              >
+                {activeBooking.start_time} – {activeBooking.end_time}
+              </div>
             </div>
-          </div>
+
+            <div
+              className="italic font-semibold text-white"
+              style={{
+                textShadow: '0 2px 6px #00000088',
+                fontSize: 'clamp(16px, 2.2vw, 26px)',
+              }}
+            >
+              Terima Kasih
+            </div>
+          </>
         ) : (
           /* ================= STATE: TERSEDIA / STANDBY ================= */
-          <div className="w-full max-w-6xl flex flex-col items-center space-y-6 sm:space-y-8">
-            <div className="w-full bg-gradient-to-r from-[#00529c] via-[#0068b5] to-[#0284c7] rounded-[2rem] sm:rounded-[2.5rem] px-6 sm:px-12 py-6 sm:py-8 lg:py-10 shadow-xl shadow-blue-900/15">
-              <h1 className="text-2xl sm:text-4xl md:text-5xl xl:text-6xl font-black tracking-tight text-white leading-tight">
-                {room?.status === 'Perawatan' || room?.status === 'Tidak Tersedia'
-                  ? `Ruangan ${room.status}`
+          <>
+            <div
+              className="max-w-full"
+              style={{
+                background: 'linear-gradient(135deg, #4aa8e066, #7fd6e855)',
+                WebkitBackdropFilter: 'blur(18px) saturate(140%)',
+                backdropFilter: 'blur(18px) saturate(140%)',
+                border: '1.5px solid #ffffff80',
+                color: '#ffffff',
+                borderRadius: '28px',
+                padding: 'clamp(24px, 5vw, 56px) clamp(28px, 7vw, 90px)',
+                boxShadow:
+                  '0 12px 40px #0b2a4a40, inset 0 1px 0 #ffffff80',
+                textShadow: '0 2px 8px #0b2a4a66',
+              }}
+            >
+              <em
+                className="inline-block not-italic uppercase font-semibold"
+                style={{
+                  fontSize: 'clamp(13px, 1.8vw, 20px)',
+                  letterSpacing: '0.14em',
+                  background: '#ffffff26',
+                  borderRadius: '99px',
+                  padding: '6px 16px',
+                  marginBottom: '14px',
+                }}
+              >
+                {isRoomUnavailable ? 'Status Ruangan' : 'Tersedia'}
+              </em>
+              <h1
+                className="break-words"
+                style={{
+                  fontSize: 'clamp(32px, 7vw, 84px)',
+                  lineHeight: 1.05,
+                  fontWeight: 800,
+                }}
+              >
+                {isRoomUnavailable
+                  ? `Ruangan ${room?.status}`
                   : 'Ruang Rapat Tersedia'}
               </h1>
             </div>
 
-            <div className="space-y-3">
-              <div className="inline-flex items-center gap-2.5 text-lg sm:text-2xl lg:text-3xl font-bold text-[#00305e]">
-                <CheckCircle2 className="w-7 h-7 sm:w-9 sm:h-9 text-emerald-500 shrink-0" />
-                <span>{room?.name}</span>
-              </div>
-
-              {upcoming ? (
-                <div className="inline-flex flex-wrap items-center justify-center gap-2 px-5 py-2.5 rounded-2xl bg-[#eaf6fc] border border-[#b9e5f8] text-[#00529c] text-xs sm:text-base lg:text-lg font-bold">
-                  <CalendarDays size={18} />
-                  <span>
-                    Jadwal Berikutnya: {upcoming.start_date} ({upcoming.start_time} – {upcoming.end_time}) •{' '}
-                    {formatDivisionLabel(upcoming.division, upcoming.borrower_name)}
-                  </span>
+            <div className="flex gap-3 flex-wrap justify-center">
+              {isRoomUnavailable ? (
+                <div
+                  style={{
+                    background: '#e3eef8',
+                    border: '2px solid #c6d9ea',
+                    borderRadius: '99px',
+                    padding: '10px 22px',
+                    fontWeight: 700,
+                    fontSize: 'clamp(16px, 2.4vw, 28px)',
+                    color: '#0b2a4a',
+                  }}
+                >
+                  Sementara Tidak Dapat Digunakan
                 </div>
+              ) : upcoming ? (
+                <>
+                  <div
+                    style={{
+                      background: '#e3eef8',
+                      border: '2px solid #c6d9ea',
+                      borderRadius: '99px',
+                      padding: '10px 22px',
+                      fontWeight: 700,
+                      fontSize: 'clamp(16px, 2.4vw, 28px)',
+                      color: '#0b2a4a',
+                    }}
+                  >
+                    Berikutnya:{' '}
+                    {formatDivisionLabel(
+                      upcoming.division,
+                      upcoming.borrower_name
+                    )}
+                  </div>
+                  <div
+                    style={{
+                      background: '#e3eef8',
+                      border: '2px solid #c6d9ea',
+                      borderRadius: '99px',
+                      padding: '10px 22px',
+                      fontWeight: 700,
+                      fontSize: 'clamp(16px, 2.4vw, 28px)',
+                      color: '#0b2a4a',
+                    }}
+                  >
+                    {todayIso && upcoming.start_date !== todayIso
+                      ? `${upcoming.start_date} • `
+                      : ''}
+                    {upcoming.start_time} – {upcoming.end_time}
+                  </div>
+                </>
               ) : (
-                <p className="text-sm sm:text-lg text-slate-500 font-medium">
-                  Belum ada jadwal rapat yang sedang berlangsung saat ini.
-                </p>
+                <div
+                  style={{
+                    background: '#e3eef8',
+                    border: '2px solid #c6d9ea',
+                    borderRadius: '99px',
+                    padding: '10px 22px',
+                    fontWeight: 700,
+                    fontSize: 'clamp(16px, 2.4vw, 28px)',
+                    color: '#0b2a4a',
+                  }}
+                >
+                  Siap Digunakan
+                </div>
               )}
             </div>
-          </div>
+
+            <div
+              className="italic font-semibold text-white"
+              style={{
+                textShadow: '0 2px 6px #00000088',
+                fontSize: 'clamp(16px, 2.2vw, 26px)',
+              }}
+            >
+              Terima Kasih
+            </div>
+          </>
         )}
       </main>
-
-      {/* ================= BOTTOM DECORATIVE PELINDO WAVE RIBBONS ================= */}
-      <div className="relative z-10 w-full h-20 sm:h-24 lg:h-28 shrink-0 pointer-events-none">
-        {/* Left Wave Ribbon */}
-        <svg
-          className="absolute bottom-0 left-0 w-[55%] max-w-3xl h-full"
-          viewBox="0 0 600 180"
-          preserveAspectRatio="none"
-          aria-hidden="true"
-        >
-          <path d="M0,25 C160,95 340,140 580,180 L0,180 Z" fill="#003b73" />
-          <path d="M0,55 C140,115 300,152 500,180 L0,180 Z" fill="#0068b5" />
-          <path d="M0,15 C155,82 325,132 545,180 L585,180 C355,128 175,78 0,0 Z" fill="#29b6e6" />
-        </svg>
-
-        {/* Right Wave Ribbon */}
-        <svg
-          className="absolute bottom-0 right-0 w-[45%] max-w-2xl h-full"
-          viewBox="0 0 500 180"
-          preserveAspectRatio="none"
-          aria-hidden="true"
-        >
-          <path d="M500,15 C370,45 270,105 160,180 L500,180 Z" fill="#29b6e6" />
-          <path d="M500,48 C390,78 300,125 220,180 L500,180 Z" fill="#0068b5" />
-          <path d="M500,82 C415,108 345,142 285,180 L500,180 Z" fill="#00305e" />
-        </svg>
-      </div>
     </div>
   );
 }

@@ -68,6 +68,40 @@ function getTodayIso(): string {
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
 }
 
+// Daftar slot jam 24-jam (07:00 s/d 23:00 per 30 menit — tanpa AM/PM)
+const TIME_SLOTS: string[] = Array.from({ length: 33 }, (_, i) => {
+  const totalMins = 7 * 60 + i * 30;
+  const h = String(Math.floor(totalMins / 60)).padStart(2, '0');
+  const m = String(totalMins % 60).padStart(2, '0');
+  return `${h}:${m}`;
+});
+
+function timeToMinutes(t: string): number {
+  const [h, m] = t.split(':').map(Number);
+  if (isNaN(h) || isNaN(m)) return 0;
+  return h * 60 + m;
+}
+
+function getDefaultMeetingSchedule(): { date: string; start: string; end: string } {
+  const now = new Date();
+  const totalMins = now.getHours() * 60 + now.getMinutes();
+  const nextSlot = Math.max(7 * 60, Math.ceil((totalMins + 1) / 30) * 30);
+  if (nextSlot + 60 > 23 * 60) {
+    const tomorrow = new Date(now);
+    tomorrow.setDate(now.getDate() + 1);
+    const date = `${tomorrow.getFullYear()}-${String(tomorrow.getMonth() + 1).padStart(2, '0')}-${String(tomorrow.getDate()).padStart(2, '0')}`;
+    return { date, start: '09:00', end: '11:00' };
+  }
+  const endMins = Math.min(23 * 60, nextSlot + 120);
+  const fmt = (mins: number) =>
+    `${String(Math.floor(mins / 60)).padStart(2, '0')}:${String(mins % 60).padStart(2, '0')}`;
+  return {
+    date: getTodayIso(),
+    start: fmt(nextSlot),
+    end: fmt(endMins),
+  };
+}
+
 function calculateRoomDuration(startDate: string, startTime: string, endTime: string): string {
   if (!startDate || !startTime || !endTime) return '-';
   const start = new Date(`${startDate}T${startTime}:00`);
@@ -107,6 +141,7 @@ function PeminjamanContent() {
   );
 
   // Shared & specific form fields
+  const defaultSchedule = getDefaultMeetingSchedule();
   const [formData, setFormData] = useState({
     namaPeminjam: '',
     nomorTelepon: '',
@@ -116,9 +151,9 @@ function PeminjamanContent() {
     keperluan: '',
     pengemudi: 'Saya Sendiri' as 'Saya Sendiri' | 'Driver Perusahaan',
     // Room fields
-    tanggalRapat: getTodayIso(),
-    jamMulai: '09:00',
-    jamSelesai: '11:00',
+    tanggalRapat: defaultSchedule.date,
+    jamMulai: defaultSchedule.start,
+    jamSelesai: defaultSchedule.end,
     jumlahPeserta: '5',
     agendaRapat: '',
     catatanRapat: '',
@@ -178,6 +213,7 @@ function PeminjamanContent() {
           if (matchedCar) setSelectedCar(matchedCar);
         }
 
+        let resolvedRoom: RoomData | undefined;
         if (Array.isArray(roomsJson.rooms) && roomsJson.rooms.length > 0) {
           const mappedRooms: RoomData[] = (roomsJson.rooms as ApiRoomRow[]).map((r) => ({
             id: r.id,
@@ -189,13 +225,53 @@ function PeminjamanContent() {
             status: r.status || 'Tersedia',
           }));
           setRooms(mappedRooms);
-          const matchedRoom =
+          resolvedRoom =
             mappedRooms.find((r) => r.id === roomIdParam || r.name === roomNameParam) || mappedRooms[0];
-          if (matchedRoom) setSelectedRoom(matchedRoom);
+          if (resolvedRoom) setSelectedRoom(resolvedRoom);
         }
 
         if (Array.isArray(slotsJson.bookings)) {
-          setRoomSlots(slotsJson.bookings as RoomBookingSlot[]);
+          const loadedSlots = slotsJson.bookings as RoomBookingSlot[];
+          setRoomSlots(loadedSlots);
+
+          // If initial default time conflicts with an existing booking, snap to first free slot
+          if (resolvedRoom) {
+            const r = resolvedRoom;
+            setFormData((prev) => {
+              const daySlots = loadedSlots.filter(
+                (s) =>
+                  (s.room_id === r.id || s.room_name.toLowerCase() === r.name.toLowerCase()) &&
+                  s.start_date === prev.tanggalRapat &&
+                  (s.status === 'Menunggu' || s.status === 'Disetujui')
+              );
+              const hasOverlap = (start: string, end: string) => {
+                const sMin = timeToMinutes(start);
+                const eMin = timeToMinutes(end);
+                return daySlots.some(
+                  (b) => sMin < timeToMinutes(b.end_time) && eMin > timeToMinutes(b.start_time)
+                );
+              };
+              if (!hasOverlap(prev.jamMulai, prev.jamSelesai)) return prev;
+
+              const freeStart = TIME_SLOTS.slice(0, -1).find((slot) => {
+                const t = timeToMinutes(slot);
+                return !daySlots.some(
+                  (b) => t >= timeToMinutes(b.start_time) && t < timeToMinutes(b.end_time)
+                );
+              });
+              if (!freeStart) return prev;
+              const freeStartMin = timeToMinutes(freeStart);
+              const freeEnds = TIME_SLOTS.filter(
+                (endSlot) => timeToMinutes(endSlot) > freeStartMin && !hasOverlap(freeStart, endSlot)
+              );
+              const pickedEnd =
+                freeEnds.find((e) => timeToMinutes(e) === freeStartMin + 120) ||
+                freeEnds.find((e) => timeToMinutes(e) === freeStartMin + 60) ||
+                freeEnds[0];
+              if (!pickedEnd) return prev;
+              return { ...prev, jamMulai: freeStart, jamSelesai: pickedEnd };
+            });
+          }
         }
       } catch (err) {
         console.error('Failed loading form reference data:', err);
@@ -223,13 +299,78 @@ function PeminjamanContent() {
       (s.status === 'Menunggu' || s.status === 'Disetujui')
   );
 
+  const findStartConflict = (slotTime: string): RoomBookingSlot | undefined => {
+    const t = timeToMinutes(slotTime);
+    return bookedSlotsForSelectedDay.find((b) => {
+      const bStart = timeToMinutes(b.start_time);
+      const bEnd = timeToMinutes(b.end_time);
+      return t >= bStart && t < bEnd;
+    });
+  };
+
+  const findRangeConflict = (startTime: string, endTime: string): RoomBookingSlot | undefined => {
+    const sMin = timeToMinutes(startTime);
+    const eMin = timeToMinutes(endTime);
+    if (eMin <= sMin) return undefined;
+    return bookedSlotsForSelectedDay.find((b) => {
+      const bStart = timeToMinutes(b.start_time);
+      const bEnd = timeToMinutes(b.end_time);
+      return sMin < bEnd && eMin > bStart;
+    });
+  };
+
+  const activeRangeConflict =
+    bookingType === 'room'
+      ? findRangeConflict(formData.jamMulai, formData.jamSelesai)
+      : undefined;
+
+  const availableStartSlots = TIME_SLOTS.slice(0, -1).filter((t) => !findStartConflict(t));
+  const isSelectedDayFull = bookingType === 'room' && availableStartSlots.length === 0;
+
+  const handleStartTimeChange = (newStart: string) => {
+    const startMin = timeToMinutes(newStart);
+    const currentEndMin = timeToMinutes(formData.jamSelesai);
+    const currentValid =
+      currentEndMin > startMin && !findRangeConflict(newStart, formData.jamSelesai);
+
+    let nextEnd = formData.jamSelesai;
+    if (!currentValid) {
+      // Pick preferred +2h, else +1h, else first valid 30m end slot
+      const validEnds = TIME_SLOTS.filter(
+        (t) => timeToMinutes(t) > startMin && !findRangeConflict(newStart, t)
+      );
+      const preferred =
+        validEnds.find((t) => timeToMinutes(t) === startMin + 120) ||
+        validEnds.find((t) => timeToMinutes(t) === startMin + 60) ||
+        validEnds[0];
+      if (preferred) nextEnd = preferred;
+    }
+
+    setFormData((prev) => ({
+      ...prev,
+      jamMulai: newStart,
+      jamSelesai: nextEnd,
+    }));
+    setErrorMsg('');
+  };
+
   const handleStep1Submit = (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg('');
 
     if (bookingType === 'room') {
+      if (isSelectedDayFull) {
+        setErrorMsg('Semua jam pada tanggal ini sudah terisi. Silakan pilih tanggal lain.');
+        return;
+      }
       if (isRoomTimeInvalid) {
         setErrorMsg('Jam selesai rapat harus lebih besar dari jam mulai.');
+        return;
+      }
+      if (activeRangeConflict) {
+        setErrorMsg(
+          `Jam ${formData.jamMulai} – ${formData.jamSelesai} bentrok dengan jadwal ${activeRangeConflict.start_time} – ${activeRangeConflict.end_time} (${activeRangeConflict.division || activeRangeConflict.borrower_name}). Silakan pilih jam lain.`
+        );
         return;
       }
     }
@@ -680,31 +821,81 @@ function PeminjamanContent() {
                         type="date"
                         required
                         value={formData.tanggalRapat}
-                        onChange={(e) => setFormData({ ...formData, tanggalRapat: e.target.value })}
+                        onChange={(e) => {
+                          setFormData({ ...formData, tanggalRapat: e.target.value });
+                          setErrorMsg('');
+                        }}
                         className="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-xs text-slate-900 focus:outline-none focus:border-blue-500 bg-slate-50/50 focus:bg-white"
                       />
                     </div>
                     <div className="space-y-1.5">
-                      <label className="text-xs font-semibold text-slate-700">Jam Mulai</label>
-                      <input
-                        type="time"
+                      <label className="text-xs font-semibold text-slate-700">Jam Mulai (24 Jam)</label>
+                      <select
                         required
                         value={formData.jamMulai}
-                        onChange={(e) => setFormData({ ...formData, jamMulai: e.target.value })}
-                        className="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-xs text-slate-900 focus:outline-none focus:border-blue-500 bg-slate-50/50 focus:bg-white"
-                      />
+                        onChange={(e) => handleStartTimeChange(e.target.value)}
+                        className={`w-full px-3 py-2.5 rounded-xl border text-xs font-semibold focus:outline-none focus:border-blue-500 bg-slate-50/50 focus:bg-white ${
+                          activeRangeConflict
+                            ? 'border-red-400 text-red-700 bg-red-50/40'
+                            : 'border-slate-200 text-slate-900'
+                        }`}
+                      >
+                        {TIME_SLOTS.slice(0, -1).map((slot) => {
+                          const conflict = findStartConflict(slot);
+                          return (
+                            <option key={slot} value={slot} disabled={Boolean(conflict)}>
+                              {conflict
+                                ? `${slot} — Terpakai (${conflict.division || conflict.borrower_name})`
+                                : `${slot} WITA`}
+                            </option>
+                          );
+                        })}
+                      </select>
                     </div>
                     <div className="space-y-1.5">
-                      <label className="text-xs font-semibold text-slate-700">Jam Selesai</label>
-                      <input
-                        type="time"
+                      <label className="text-xs font-semibold text-slate-700">Jam Selesai (24 Jam)</label>
+                      <select
                         required
                         value={formData.jamSelesai}
-                        onChange={(e) => setFormData({ ...formData, jamSelesai: e.target.value })}
-                        className="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-xs text-slate-900 focus:outline-none focus:border-blue-500 bg-slate-50/50 focus:bg-white"
-                      />
+                        onChange={(e) => {
+                          setFormData({ ...formData, jamSelesai: e.target.value });
+                          setErrorMsg('');
+                        }}
+                        className={`w-full px-3 py-2.5 rounded-xl border text-xs font-semibold focus:outline-none focus:border-blue-500 bg-slate-50/50 focus:bg-white ${
+                          isRoomTimeInvalid || activeRangeConflict
+                            ? 'border-red-400 text-red-700 bg-red-50/40'
+                            : 'border-slate-200 text-slate-900'
+                        }`}
+                      >
+                        {TIME_SLOTS.slice(1).map((slot) => {
+                          const tooEarly = timeToMinutes(slot) <= timeToMinutes(formData.jamMulai);
+                          const conflict = !tooEarly
+                            ? findRangeConflict(formData.jamMulai, slot)
+                            : undefined;
+                          const isDisabled = tooEarly || Boolean(conflict);
+                          return (
+                            <option key={slot} value={slot} disabled={isDisabled}>
+                              {conflict
+                                ? `${slot} — Bentrok (${conflict.division || conflict.borrower_name})`
+                                : `${slot} WITA`}
+                            </option>
+                          );
+                        })}
+                      </select>
                     </div>
                   </div>
+
+                  {/* Real-time Conflict Warning Banner */}
+                  {(activeRangeConflict || isSelectedDayFull) && (
+                    <div className="rounded-xl bg-red-50 border border-red-200 px-3.5 py-2.5 text-xs font-semibold text-red-700 flex items-start gap-2">
+                      <AlertCircle size={15} className="shrink-0 mt-0.5 text-red-500" />
+                      <span>
+                        {isSelectedDayFull
+                          ? 'Semua jam pada tanggal ini sudah terisi. Silakan pilih tanggal lain.'
+                          : `Jam ${formData.jamMulai} – ${formData.jamSelesai} sudah digunakan oleh ${activeRangeConflict?.division || activeRangeConflict?.borrower_name} (${activeRangeConflict?.start_time} – ${activeRangeConflict?.end_time}). Silakan pilih jam lain yang tersedia.`}
+                      </span>
+                    </div>
+                  )}
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div className="space-y-1.5">
@@ -765,7 +956,8 @@ function PeminjamanContent() {
               <div className="pt-4 border-t border-slate-100 flex items-center justify-end">
                 <button
                   type="submit"
-                  className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs sm:text-sm shadow-sm transition-all cursor-pointer"
+                  disabled={bookingType === 'room' && (isRoomTimeInvalid || Boolean(activeRangeConflict) || isSelectedDayFull)}
+                  className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed text-white font-bold text-xs sm:text-sm shadow-sm transition-all cursor-pointer"
                 >
                   <span>Lanjut ke Konfirmasi</span>
                   <ArrowRight size={16} />
