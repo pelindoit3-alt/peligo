@@ -1,441 +1,720 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
-import Dock, { DockItemData } from '../components/Dock';
-import { VscHome, VscArchive } from 'react-icons/vsc';
-import { LogOut } from 'lucide-react';
-import { INITIAL_CARS, CarData } from '../data/cars';
 import { useRouter } from 'next/navigation';
-import { getSession, clearSession } from '../lib/auth';
+import {
+  Car,
+  DoorOpen,
+  Home,
+  History,
+  LogOut,
+  MapPin,
+  Clock,
+  Fuel,
+  Settings2,
+  ArrowRight,
+  CheckCircle2,
+  AlertTriangle,
+  Sparkles,
+  CalendarDays,
+} from 'lucide-react';
+import { INITIAL_CARS, CarData } from '../data/cars';
+import { INITIAL_ROOMS, RoomData } from '../data/rooms';
+import { getSession, clearSession, SessionUser } from '../lib/auth';
+import BottomNav, { BottomNavItem } from '../components/BottomNav';
 
-// Custom SVG Icons matching the reference design
-function CarOutlineIcon() {
-  return (
-    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#2563eb" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M19 17h2c.6 0 1-.4 1-1v-3c0-.9-.7-1.7-1.5-1.9C18.7 10.6 16 10 16 10s-1.3-1.4-2.2-2.3c-.5-.4-1.1-.7-1.8-.7H5c-.6 0-1.1.4-1.4.9l-1.5 2.8C2.1 11 2 11.5 2 12v4c0 .6.4 1 1 1h2" />
-      <circle cx="7" cy="17" r="2" />
-      <path d="M9 17h6" />
-      <circle cx="17" cy="17" r="2" />
-    </svg>
-  );
+interface CarBookingRecord {
+  id: string;
+  user_id?: string | null;
+  borrower_name: string;
+  division?: string;
+  car_id?: string | null;
+  car_name: string;
+  plate_number: string;
+  start_date: string;
+  start_time?: string;
+  end_date?: string;
+  end_time?: string;
+  status: string;
 }
 
-function TransmissionIcon() {
-  return (
-    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#2563eb" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <circle cx="6" cy="6" r="3" />
-      <circle cx="18" cy="6" r="3" />
-      <circle cx="6" cy="18" r="3" />
-      <circle cx="18" cy="18" r="3" />
-      <path d="M6 9v6M18 9v6M9 6h6M9 18h6" />
-    </svg>
-  );
+interface RoomBookingRecord {
+  id: string;
+  user_id?: string | null;
+  borrower_name: string;
+  division?: string;
+  room_id?: string | null;
+  room_name: string;
+  start_date: string;
+  start_time: string;
+  end_date: string;
+  end_time: string;
+  agenda: string;
+  participants?: number;
+  status: string;
 }
 
-function FuelPumpIcon() {
-  return (
-    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#2563eb" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M3 22V6a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v16" />
-      <path d="M15 10h2a2 2 0 0 1 2 2v5a2 2 0 0 0 2 2h0a2 2 0 0 0 2-2V9l-3-3" />
-      <path d="M7 11h4" />
-    </svg>
-  );
+interface ApiCarRow {
+  id: string;
+  name: string;
+  plate_number: string;
+  image?: string;
+  type?: string;
+  transmission?: string;
+  fuel?: string;
+  status?: string;
 }
 
-function DocumentIcon() {
-  return (
-    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
-      <polyline points="14 2 14 8 20 8" />
-      <line x1="16" y1="13" x2="8" y2="13" />
-      <line x1="16" y1="17" x2="8" y2="17" />
-      <polyline points="10 9 9 9 8 9" />
-    </svg>
-  );
+interface ApiRoomRow {
+  id: string;
+  name: string;
+  location?: string;
+  capacity?: number;
+  facilities?: string;
+  image?: string;
+  status?: string;
+  display_order?: number;
 }
 
-
-
-function parseDateTime(dateStr: string, timeStr: string = '17:00'): Date | null {
-  if (!dateStr) return null;
+function parseDateTime(dateStr?: string, timeStr: string = '17:00'): Date | null {
+  if (!dateStr || dateStr === '-') return null;
   try {
     let formattedDate = dateStr.trim();
     if (formattedDate.includes('/')) {
       const parts = formattedDate.split('/');
       if (parts.length === 3) {
-        if (parts[0].length === 4) {
-          formattedDate = `${parts[0]}-${parts[1].padStart(2, '0')}-${parts[2].padStart(2, '0')}`;
-        } else {
-          formattedDate = `${parts[2]}-${parts[1].padStart(2, '0')}-${parts[0].padStart(2, '0')}`;
-        }
+        formattedDate =
+          parts[0].length === 4
+            ? `${parts[0]}-${parts[1].padStart(2, '0')}-${parts[2].padStart(2, '0')}`
+            : `${parts[2]}-${parts[1].padStart(2, '0')}-${parts[0].padStart(2, '0')}`;
       }
     }
-    const time = timeStr ? timeStr.trim() : '17:00';
-    const isoString = `${formattedDate}T${time}:00`;
-    const parsed = new Date(isoString);
+    const time = timeStr && timeStr !== '-' ? timeStr.trim() : '17:00';
+    const parsed = new Date(`${formattedDate}T${time}:00`);
     return isNaN(parsed.getTime()) ? null : parsed;
   } catch {
     return null;
   }
 }
 
+function getTodayIso(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
 export default function DashboardPage() {
   const router = useRouter();
-  // Initialize with INITIAL_CARS for instant 0ms layout rendering
+  const [activeCategory, setActiveCategory] = useState<'mobil' | 'ruangan'>('mobil');
   const [cars, setCars] = useState<CarData[]>(INITIAL_CARS);
-  const [peminjaman, setPeminjaman] = useState<any[]>([]);
-  const [session, setSession] = useState<any>(null);
+  const [rooms, setRooms] = useState<RoomData[]>(INITIAL_ROOMS);
+  const [carBookings, setCarBookings] = useState<CarBookingRecord[]>([]);
+  const [roomBookings, setRoomBookings] = useState<RoomBookingRecord[]>([]);
+  const [session, setSession] = useState<SessionUser | null>(null);
   const [isDataLoaded, setIsDataLoaded] = useState(false);
+  const [nowMs, setNowMs] = useState<number>(0);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
-  // Load cars & peminjaman data silently from Supabase API in background
-  const fetchDashboardData = async () => {
+  const fetchDashboardData = useCallback(async () => {
     try {
+      setNowMs(Date.now());
       const userSession = getSession();
       setSession(userSession);
 
-      const [carsRes, peminjamanRes] = await Promise.all([
+      const [carsRes, peminjamanRes, roomsRes, roomBookingsRes] = await Promise.all([
         fetch('/api/cars'),
-        fetch('/api/peminjaman')
+        fetch('/api/peminjaman'),
+        fetch('/api/rooms'),
+        fetch('/api/room-bookings'),
       ]);
 
-      const carsJson = await carsRes.json();
-      const peminjamanJson = await peminjamanRes.json();
+      const [carsJson, peminjamanJson, roomsJson, roomBookingsJson] = await Promise.all([
+        carsRes.json(),
+        peminjamanRes.json(),
+        roomsRes.json(),
+        roomBookingsRes.json(),
+      ]);
 
-      if (carsJson.cars && Array.isArray(carsJson.cars) && carsJson.cars.length > 0) {
-        const mapped: CarData[] = carsJson.cars.map((c: any) => ({
+      if (Array.isArray(carsJson.cars) && carsJson.cars.length > 0) {
+        const mappedCars: CarData[] = (carsJson.cars as ApiCarRow[]).map((c) => ({
           id: c.id,
           name: c.name,
           plateNumber: c.plate_number,
-          image: c.image || (
-            c.plate_number?.includes('1152') ? '/image/DA 1152 NF.png' :
-            c.plate_number?.includes('1153') ? '/image/DA 1153 NF.png' :
-            '/image/DA 1150 NF.png'
-          ),
+          image:
+            c.image ||
+            (c.plate_number?.includes('1152')
+              ? '/image/DA 1152 NF.png'
+              : c.plate_number?.includes('1153')
+              ? '/image/DA 1153 NF.png'
+              : '/image/DA 1150 NF.png'),
           type: c.type || 'SUV',
           transmission: c.transmission || 'Automatic',
           fuel: c.fuel || 'Bensin',
-          status: c.status || 'Tersedia'
+          status: c.status || 'Tersedia',
         }));
-        setCars(mapped);
+        setCars(mappedCars);
       }
 
-      if (peminjamanJson.peminjaman && Array.isArray(peminjamanJson.peminjaman)) {
-        setPeminjaman(peminjamanJson.peminjaman);
+      if (Array.isArray(peminjamanJson.peminjaman)) {
+        setCarBookings(peminjamanJson.peminjaman as CarBookingRecord[]);
+      }
+
+      if (Array.isArray(roomsJson.rooms) && roomsJson.rooms.length > 0) {
+        const mappedRooms: RoomData[] = (roomsJson.rooms as ApiRoomRow[]).map((r) => ({
+          id: r.id,
+          name: r.name,
+          location: r.location || '',
+          capacity: Number(r.capacity) || 10,
+          facilities: r.facilities || '-',
+          image: r.image || '/image/ruang-rapat-1.svg',
+          status: r.status || 'Tersedia',
+          displayOrder: r.display_order,
+        }));
+        setRooms(mappedRooms);
+      }
+
+      if (Array.isArray(roomBookingsJson.bookings)) {
+        setRoomBookings(roomBookingsJson.bookings as RoomBookingRecord[]);
       }
     } catch (e) {
       console.error('Failed to load dashboard data:', e);
     } finally {
       setIsDataLoaded(true);
     }
-  };
-
-  useEffect(() => {
-    fetchDashboardData();
-    // Re-check auto-expiration & 30-min warnings every 30 seconds
-    const interval = setInterval(() => {
-      fetchDashboardData();
-    }, 30000);
-    return () => clearInterval(interval);
   }, []);
 
-  // Filter loans expiring within 30 minutes
-  const expiringLoans = peminjaman.filter((p: any) => {
-    if (p.status !== 'Menunggu' && p.status !== 'Disetujui') return false;
-    if (!p.end_date || p.end_date === '-') return false;
-    const endDateTime = parseDateTime(p.end_date, p.end_time);
-    if (!endDateTime) return false;
-    const now = new Date();
-    const diffMs = endDateTime.getTime() - now.getTime();
-    const diffMins = Math.floor(diffMs / (1000 * 60));
-    return diffMins >= 0 && diffMins <= 30;
-  });
+  useEffect(() => {
+    const initialTimer = setTimeout(() => {
+      void fetchDashboardData();
+    }, 0);
 
-  // Handle manual loan completion by borrower division
-  const handleFinishLoan = async (peminjamanId: string, carName: string) => {
+    const interval = setInterval(() => {
+      if (typeof document !== 'undefined' && !document.hidden) {
+        void fetchDashboardData();
+      }
+    }, 30000);
+
+    return () => {
+      clearTimeout(initialTimer);
+      clearInterval(interval);
+    };
+  }, [fetchDashboardData]);
+
+  const showToast = (msg: string) => {
+    setToastMessage(msg);
+    setTimeout(() => setToastMessage(null), 3500);
+  };
+
+  const handleFinishCarLoan = async (peminjamanId: string, carName: string) => {
     if (!confirm(`Selesaikan peminjaman mobil ${carName}?`)) return;
-
     try {
       const res = await fetch(`/api/peminjaman/${peminjamanId}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ status: 'Selesai' })
+        body: JSON.stringify({ status: 'Selesai' }),
       });
-
       if (res.ok) {
-        setToastMessage(`Peminjaman mobil ${carName} telah berhasil diselesaikan!`);
-        setTimeout(() => setToastMessage(null), 3500);
+        showToast(`Peminjaman mobil ${carName} telah diselesaikan!`);
         await fetchDashboardData();
       } else {
-        alert('Gagal menyelesaikan peminjaman.');
+        alert('Gagal menyelesaikan peminjaman mobil.');
       }
     } catch (e) {
-      console.error('Error completing loan:', e);
+      console.error('Error completing car loan:', e);
     }
   };
 
-  // Items for Dock component (Home, Archive, Keluar with door icon)
-  const dockItems: DockItemData[] = [
+  const handleFinishRoomBooking = async (bookingId: string, roomName: string) => {
+    if (!confirm(`Selesaikan penggunaan ${roomName}?`)) return;
+    try {
+      const res = await fetch(`/api/room-bookings/${bookingId}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status: 'Selesai' }),
+      });
+      if (res.ok) {
+        showToast(`Penggunaan ${roomName} telah diselesaikan!`);
+        await fetchDashboardData();
+      } else {
+        alert('Gagal menyelesaikan peminjaman ruangan.');
+      }
+    } catch (e) {
+      console.error('Error completing room booking:', e);
+    }
+  };
+
+  const isOwnedByMe = (userId?: string | null, division?: string, borrowerName?: string) => {
+    if (!session) return false;
+    return Boolean(
+      (userId && session.id && userId === session.id) ||
+        (session.division && division && session.division.toLowerCase() === division.toLowerCase()) ||
+        (session.username && division && session.username.toLowerCase() === division.toLowerCase()) ||
+        (session.name && borrowerName && session.name.toLowerCase() === borrowerName.toLowerCase())
+    );
+  };
+
+  // Expiring car loans within 30 minutes
+  const expiringLoans = carBookings.filter((p) => {
+    if (!nowMs || (p.status !== 'Menunggu' && p.status !== 'Disetujui')) return false;
+    const endDateTime = parseDateTime(p.end_date, p.end_time);
+    if (!endDateTime) return false;
+    const diffMins = Math.floor((endDateTime.getTime() - nowMs) / (1000 * 60));
+    return diffMins >= 0 && diffMins <= 30;
+  });
+
+  // Quick availability counters
+  const availableCarsCount = cars.filter((car) => {
+    const activeLoan = carBookings.find(
+      (p) =>
+        (p.car_id === car.id || p.plate_number?.toLowerCase() === car.plateNumber.toLowerCase()) &&
+        (p.status === 'Menunggu' || p.status === 'Disetujui')
+    );
+    return !activeLoan && car.status !== 'Perawatan' && car.status !== 'Tidak Tersedia';
+  }).length;
+
+  const availableRoomsCount = rooms.filter(
+    (room) => room.status !== 'Perawatan' && room.status !== 'Tidak Tersedia'
+  ).length;
+
+  const todayIso = getTodayIso();
+
+  const navItems: BottomNavItem[] = [
     {
-      icon: <VscHome size={22} className="text-slate-800" />,
-      label: 'Home',
-      onClick: () => window.scrollTo({ top: 0, behavior: 'smooth' })
+      id: 'home',
+      label: 'Beranda',
+      icon: <Home size={19} />,
+      active: true,
+      onClick: () => window.scrollTo({ top: 0, behavior: 'smooth' }),
     },
     {
-      icon: <VscArchive size={22} className="text-slate-800" />,
-      label: 'Archive',
-      onClick: () => router.push('/riwayat')
+      id: 'riwayat',
+      label: 'Riwayat',
+      icon: <History size={19} />,
+      onClick: () => router.push('/riwayat'),
     },
     {
-      icon: <LogOut size={22} className="text-slate-800" />,
+      id: 'logout',
       label: 'Keluar',
+      icon: <LogOut size={19} />,
+      danger: true,
       onClick: () => {
         clearSession();
         router.push('/login');
-      }
-    }
+      },
+    },
   ];
 
   return (
-    <div className="min-h-screen bg-[#eaf4fd] text-slate-900 font-sans pb-32">
-      {/* 30-Minute Expiration Warning Alert Banner */}
+    <div className="min-h-screen bg-[#eaf4fd] text-slate-900 font-sans pb-28">
+      {/* 30-Minute Expiration Warning Alert */}
       {expiringLoans.length > 0 && (
-        <div className="bg-amber-500 text-white px-6 py-3 shadow-md text-xs font-bold flex items-center justify-center gap-3 relative z-40 animate-pulse">
-          <span className="text-base">⚠️</span>
+        <div className="bg-amber-500 text-white px-4 py-2.5 shadow-sm text-xs font-semibold flex items-center justify-center gap-2 text-center">
+          <AlertTriangle size={15} className="shrink-0" />
           <span>
-            PERINGATAN: Masa peminjaman {expiringLoans.map(l => `${l.car_name} (${l.plate_number})`).join(', ')} tersisa kurang dari 30 menit! Harap persiapkan pengembalian kendaraan.
+            Masa pinjam {expiringLoans.map((l) => `${l.car_name} (${l.plate_number})`).join(', ')} tersisa &lt; 30 menit.
           </span>
         </div>
       )}
 
-      {/* Floating Toast Alert Banner */}
+      {/* Floating Toast */}
       {toastMessage && (
-        <div className="fixed top-6 left-1/2 -translate-x-1/2 z-50 bg-emerald-600 text-white px-6 py-3 rounded-2xl shadow-xl text-xs font-bold flex items-center gap-2 animate-bounce">
-          <span className="text-base">✓</span>
+        <div className="fixed top-4 left-1/2 -translate-x-1/2 z-50 w-[calc(100%-2rem)] max-w-md bg-emerald-600 text-white px-4 py-3 rounded-2xl shadow-xl text-xs font-bold flex items-center gap-2">
+          <CheckCircle2 size={17} className="shrink-0" />
           <span>{toastMessage}</span>
         </div>
       )}
 
-      {/* Main Car Fleet Sections with Slanted (Miring) Diagonal Dividers matching reference design */}
-      <main className="py-0 space-y-0 overflow-hidden">
+      {/* Top Sticky Header */}
+      <header className="sticky top-0 z-30 bg-[#eaf4fd]/90 backdrop-blur-md border-b border-blue-200/50">
+        <div className="max-w-5xl mx-auto px-4 sm:px-6 pt-4 pb-3 space-y-3">
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <p className="text-[11px] font-bold tracking-wider text-blue-600 uppercase">
+                PLORA • Pelindo
+              </p>
+              <h1 className="text-lg sm:text-2xl font-extrabold text-slate-900 tracking-tight leading-snug">
+                Peminjaman Fasilitas
+              </h1>
+            </div>
 
-        {/* Car sections — rendered instantly on page load */}
-        {cars.map((car, index) => {
-          const isEven = index % 2 === 0;
-          const isFirst = index === 0;
-          const isLast = index === cars.length - 1;
+            {session && (
+              <div className="flex items-center gap-2 bg-white/90 border border-slate-200/80 rounded-2xl px-3 py-1.5 shadow-2xs">
+                <div className="w-7 h-7 rounded-full bg-blue-600 text-white text-xs font-bold flex items-center justify-center shrink-0">
+                  {(session.name || session.username || 'S').charAt(0).toUpperCase()}
+                </div>
+                <div className="hidden sm:block text-left leading-tight">
+                  <p className="text-xs font-bold text-slate-800 max-w-[140px] truncate">{session.name}</p>
+                  <p className="text-[10px] text-slate-500">{session.division || session.role}</p>
+                </div>
+              </div>
+            )}
+          </div>
 
-          // Find active loan for this car (Menunggu or Disetujui)
-          const activeLoan = peminjaman.find((p: any) =>
-            (p.car_id === car.id || (p.plate_number && p.plate_number.toLowerCase() === car.plateNumber.toLowerCase())) &&
-            (p.status === 'Menunggu' || p.status === 'Disetujui')
-          );
-
-          // Check if current user / division borrowed this car
-          const isBorrowedByMe = !!activeLoan && !!session && (
-            (activeLoan.user_id && session.id && activeLoan.user_id === session.id) ||
-            (session.division && activeLoan.division && session.division.toLowerCase() === activeLoan.division.toLowerCase()) ||
-            (session.username && activeLoan.division && session.username.toLowerCase() === activeLoan.division.toLowerCase()) ||
-            (session.name && activeLoan.borrower_name && session.name.toLowerCase() === activeLoan.borrower_name.toLowerCase())
-          );
-
-          // Slanted polygon clip-path calculation for diagonal miring background divider
-          let clipPathStyle = 'polygon(0 0, 100% 0, 100% 100%, 0 100%)';
-          let customMargin = '0px';
-          let customPadding = '5rem 0';
-
-          if (isFirst && !isLast) {
-            clipPathStyle = 'polygon(0 0, 100% 0, 100% calc(100% - 4vw), 0 100%)';
-            customMargin = '0 0 -4vw 0';
-            customPadding = '5rem 0 calc(5rem + 4vw) 0';
-          } else if (!isFirst && !isLast) {
-            clipPathStyle = 'polygon(0 4vw, 100% 0, 100% calc(100% - 4vw), 0 100%)';
-            customMargin = '-4vw 0 -4vw 0';
-            customPadding = 'calc(5rem + 4vw) 0 calc(5rem + 4vw) 0';
-          } else if (!isFirst && isLast) {
-            clipPathStyle = 'polygon(0 4vw, 100% 0, 100% 100%, 0 100%)';
-            customMargin = '-4vw 0 0 0';
-            customPadding = 'calc(5rem + 4vw) 0 6rem 0';
-          }
-
-          // Determine if car is effectively available (no active loan in DB and not in maintenance)
-          const isAvailable = !activeLoan && car.status !== 'Perawatan';
-
-          return (
-            <section
-              key={car.id || index}
-              style={{
-                clipPath: clipPathStyle,
-                margin: customMargin,
-                padding: customPadding
-              }}
-              className={`transition-colors relative z-10 ${
-                isEven ? 'bg-[#eaf4fd]' : 'bg-white'
+          {/* Mobile-Friendly Segmented Switcher */}
+          <div className="bg-white p-1.5 rounded-2xl border border-slate-200/80 shadow-xs grid grid-cols-2 gap-1.5">
+            <button
+              type="button"
+              onClick={() => setActiveCategory('mobil')}
+              className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl text-xs sm:text-sm font-bold transition-all cursor-pointer ${
+                activeCategory === 'mobil'
+                  ? 'bg-[#00529c] text-white shadow-md shadow-blue-900/15'
+                  : 'text-slate-600 hover:bg-slate-50'
               }`}
             >
-              <div className="max-w-7xl mx-auto px-6 grid grid-cols-1 lg:grid-cols-2 gap-10 lg:gap-16 items-center">
-                
-                {/* Car Image (Left on Even index, Right on Odd index) */}
-                <div
-                  className={`relative flex justify-center items-center group ${
-                    isEven ? 'lg:order-1' : 'lg:order-2'
-                  }`}
-                >
-                  <div className="relative w-full max-w-lg h-64 sm:h-80 flex items-center justify-center">
-                    <Image
-                      src={car.image}
-                      alt={`${car.name} ${car.plateNumber}`}
-                      fill
-                      unoptimized={car.image.startsWith('data:')}
-                      priority={index === 0}
-                      className="object-contain drop-shadow-2xl transition-transform duration-500 group-hover:scale-105"
-                    />
-                  </div>
-                </div>
+              <Car size={17} />
+              <span>Mobil Dinas</span>
+              <span
+                className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                  activeCategory === 'mobil' ? 'bg-white/20 text-white' : 'bg-blue-50 text-blue-700'
+                }`}
+              >
+                {availableCarsCount}/{cars.length}
+              </span>
+            </button>
 
-                {/* Car Details Info (Right on Even index, Left on Odd index) */}
-                <div
-                  className={`space-y-6 ${
-                    isEven ? 'lg:order-2' : 'lg:order-1'
-                  }`}
-                >
-                  {/* Category Subtext & Combined Title */}
-                  <div className="space-y-2">
-                    <span className="text-xs font-bold tracking-wider text-blue-600 uppercase block">
-                      MOBIL DINAS
-                    </span>
+            <button
+              type="button"
+              onClick={() => setActiveCategory('ruangan')}
+              className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl text-xs sm:text-sm font-bold transition-all cursor-pointer ${
+                activeCategory === 'ruangan'
+                  ? 'bg-[#00529c] text-white shadow-md shadow-blue-900/15'
+                  : 'text-slate-600 hover:bg-slate-50'
+              }`}
+            >
+              <DoorOpen size={17} />
+              <span>Ruangan Rapat</span>
+              <span
+                className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                  activeCategory === 'ruangan' ? 'bg-white/20 text-white' : 'bg-blue-50 text-blue-700'
+                }`}
+              >
+                {availableRoomsCount}/{rooms.length}
+              </span>
+            </button>
+          </div>
+        </div>
+      </header>
 
-                    <h2 className="text-3xl sm:text-4xl lg:text-5xl font-black text-slate-900 tracking-tight leading-tight">
-                      {car.name} {car.plateNumber}
-                    </h2>
-                  </div>
+      {/* Main Content */}
+      <main className="max-w-5xl mx-auto px-4 sm:px-6 pt-5 space-y-5">
+        {/* ================= MOBIL DINAS TAB ================= */}
+        {activeCategory === 'mobil' && (
+          <section className="space-y-4">
+            <div className="flex items-center justify-between">
+              <p className="text-xs text-slate-500">
+                Pilih kendaraan dinas yang tersedia untuk mengajukan peminjaman.
+              </p>
+            </div>
 
-                  {/* Inline Minimal Specs (Jenis, Transmisi, Bahan Bakar) */}
-                  <div className="flex flex-wrap items-center gap-6 sm:gap-10 py-2">
-                    {/* Jenis */}
-                    <div className="flex items-center gap-2.5">
-                      <CarOutlineIcon />
-                      <div>
-                        <span className="text-[10px] text-slate-400 font-medium block">Jenis</span>
-                        <span className="text-xs sm:text-sm font-bold text-slate-900">{car.type}</span>
-                      </div>
-                    </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5">
+              {cars.map((car, index) => {
+                const activeLoan = carBookings.find(
+                  (p) =>
+                    (p.car_id === car.id || p.plate_number?.toLowerCase() === car.plateNumber.toLowerCase()) &&
+                    (p.status === 'Menunggu' || p.status === 'Disetujui')
+                );
+                const borrowedByMe = Boolean(
+                  activeLoan && isOwnedByMe(activeLoan.user_id, activeLoan.division, activeLoan.borrower_name)
+                );
+                const isMaintOrDisabled = car.status === 'Perawatan' || car.status === 'Tidak Tersedia';
+                const isAvailable = !activeLoan && !isMaintOrDisabled;
 
-                    {/* Transmisi */}
-                    <div className="flex items-center gap-2.5">
-                      <TransmissionIcon />
-                      <div>
-                        <span className="text-[10px] text-slate-400 font-medium block">Transmisi</span>
-                        <span className="text-xs sm:text-sm font-bold text-slate-900">{car.transmission}</span>
-                      </div>
-                    </div>
-
-                    {/* Bahan Bakar */}
-                    <div className="flex items-center gap-2.5">
-                      <FuelPumpIcon />
-                      <div>
-                        <span className="text-[10px] text-slate-400 font-medium block">Bahan Bakar</span>
-                        <span className="text-xs sm:text-sm font-bold text-slate-900">{car.fuel}</span>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Status + Action Button */}
-                  <div className="pt-2 flex items-center gap-4 flex-wrap">
-                    {!isDataLoaded ? (
-                      /* CLEAN LOADING SKELETON BUTTON WHILE FETCHING REAL-TIME STATUS */
-                      <div className="inline-flex items-center justify-center gap-2 px-6 py-3.5 rounded-xl bg-slate-100 text-slate-400 font-bold text-xs animate-pulse">
-                        <div className="w-3.5 h-3.5 border-2 border-slate-400 border-t-transparent rounded-full animate-spin" />
-                        <span>Memuat Status...</span>
-                      </div>
-                    ) : isAvailable ? (
-                      /* BLUE BUTTON: Available to borrow */
-                      <Link
-                        href={`/peminjaman?carId=${encodeURIComponent(car.id)}&carName=${encodeURIComponent(car.name)}&plate=${encodeURIComponent(car.plateNumber)}`}
-                        className="inline-flex items-center justify-center gap-2.5 px-6 py-3.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs sm:text-sm shadow-md shadow-blue-500/20 transition-all hover:scale-[1.02] cursor-pointer"
-                      >
-                        <DocumentIcon />
-                        <span>Ajukan Peminjaman</span>
-                        <span className="text-sm">→</span>
-                      </Link>
-                    ) : isBorrowedByMe && activeLoan ? (
-                      /* GREEN BUTTON for borrower division to complete loan manually */
-                      <button
-                        type="button"
-                        onClick={() => handleFinishLoan(activeLoan.id, car.name)}
-                        className="inline-flex items-center justify-center gap-2.5 px-6 py-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs sm:text-sm shadow-md shadow-emerald-600/20 transition-all hover:scale-[1.02] cursor-pointer"
-                      >
-                        <span className="w-2.5 h-2.5 rounded-full bg-white animate-pulse" />
-                        <span>Selesai Peminjaman</span>
-                      </button>
-                    ) : (
-                      /* GREY DISABLED BUTTON for other divisions when car is borrowed or in maintenance */
-                      <button
-                        type="button"
-                        disabled
-                        className="inline-flex items-center justify-center gap-2.5 px-6 py-3.5 rounded-xl bg-slate-200 text-slate-400 font-bold text-xs sm:text-sm shadow-none cursor-not-allowed"
-                      >
-                        <DocumentIcon />
-                        <span>Ajukan Peminjaman</span>
-                      </button>
-                    )}
-
-                    {/* Status Indicator */}
-                    <div className="flex items-center gap-1.5">
-                      {!isDataLoaded ? (
-                        <span className="text-xs text-slate-400 font-medium animate-pulse">Memeriksa ketersediaan...</span>
-                      ) : (
-                        <>
-                          <span className="relative flex h-2.5 w-2.5">
-                            {isAvailable ? (
-                              <>
-                                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-green-400 opacity-75" />
-                                <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-green-500" />
-                              </>
-                            ) : isBorrowedByMe ? (
-                              <>
-                                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
-                                <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-500" />
-                              </>
-                            ) : (
-                              <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-red-500" />
-                            )}
+                return (
+                  <article
+                    key={car.id}
+                    className="bg-white rounded-3xl border border-slate-200/80 shadow-xs hover:shadow-md transition-all overflow-hidden flex flex-col"
+                  >
+                    {/* Car Image Area */}
+                    <div className="relative bg-gradient-to-b from-[#f3f9ff] to-white px-5 pt-5 pb-3">
+                      <div className="absolute top-3.5 right-3.5 z-10">
+                        {!isDataLoaded ? (
+                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-100 text-slate-400 text-[10px] font-bold">
+                            Memuat...
                           </span>
-
-                          <span className={`text-xs font-semibold ${
-                            isAvailable
-                              ? 'text-green-600'
-                              : isBorrowedByMe
-                              ? 'text-emerald-600 font-bold'
-                              : 'text-red-500'
-                          }`}>
-                            {isAvailable
-                              ? 'Tersedia'
-                              : isBorrowedByMe
-                              ? `Sedang Anda Pinjam (${activeLoan?.division || 'Divisi Anda'})`
-                              : activeLoan?.division
-                              ? `Dipakai oleh Divisi ${activeLoan.division}`
-                              : car.status}
+                        ) : isAvailable ? (
+                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[11px] font-bold">
+                            <span className="w-2 h-2 rounded-full bg-emerald-500" />
+                            Tersedia
                           </span>
-                        </>
-                      )}
+                        ) : borrowedByMe ? (
+                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-blue-50 text-blue-700 border border-blue-200 text-[11px] font-bold">
+                            <span className="w-2 h-2 rounded-full bg-blue-500 animate-pulse" />
+                            Sedang Anda Pinjam
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-red-50 text-red-600 border border-red-200 text-[11px] font-bold">
+                            <span className="w-2 h-2 rounded-full bg-red-500" />
+                            {activeLoan?.division ? `Dipakai (${activeLoan.division})` : car.status}
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="relative w-full aspect-[16/10] mt-3">
+                        <Image
+                          src={car.image}
+                          alt={`${car.name} ${car.plateNumber}`}
+                          fill
+                          sizes="(max-width: 768px) 100vw, (max-width: 1024px) 50vw, 33vw"
+                          loading={index === 0 ? 'eager' : 'lazy'}
+                          unoptimized={car.image.startsWith('data:') || car.image.endsWith('.svg')}
+                          className="object-contain drop-shadow-lg"
+                        />
+                      </div>
                     </div>
-                  </div>
 
-                </div>
+                    {/* Car Body */}
+                    <div className="p-5 pt-3 flex-1 flex flex-col justify-between space-y-4">
+                      <div className="space-y-3">
+                        <div>
+                          <span className="inline-block font-mono text-[11px] font-bold text-blue-700 bg-blue-50 border border-blue-100 px-2.5 py-0.5 rounded-lg mb-1.5">
+                            {car.plateNumber}
+                          </span>
+                          <h2 className="text-base sm:text-lg font-extrabold text-slate-900 leading-snug">
+                            {car.name}
+                          </h2>
+                        </div>
 
-              </div>
-            </section>
-          );
-        })}
+                        {/* Compact Spec Pills */}
+                        <div className="grid grid-cols-3 gap-2 pt-1">
+                          <div className="bg-slate-50 rounded-xl p-2 text-center border border-slate-100">
+                            <Car size={14} className="text-blue-600 mx-auto mb-0.5" />
+                            <p className="text-[10px] text-slate-400">Jenis</p>
+                            <p className="text-[11px] font-bold text-slate-800 truncate">{car.type}</p>
+                          </div>
+                          <div className="bg-slate-50 rounded-xl p-2 text-center border border-slate-100">
+                            <Settings2 size={14} className="text-blue-600 mx-auto mb-0.5" />
+                            <p className="text-[10px] text-slate-400">Transmisi</p>
+                            <p className="text-[11px] font-bold text-slate-800 truncate">{car.transmission}</p>
+                          </div>
+                          <div className="bg-slate-50 rounded-xl p-2 text-center border border-slate-100">
+                            <Fuel size={14} className="text-blue-600 mx-auto mb-0.5" />
+                            <p className="text-[10px] text-slate-400">BBM</p>
+                            <p className="text-[11px] font-bold text-slate-800 truncate">{car.fuel}</p>
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Action Button */}
+                      <div className="pt-1">
+                        {!isDataLoaded ? (
+                          <div className="w-full py-3 rounded-xl bg-slate-100 text-slate-400 text-xs font-bold text-center animate-pulse">
+                            Memeriksa status...
+                          </div>
+                        ) : isAvailable ? (
+                          <Link
+                            href={`/peminjaman?type=car&carId=${encodeURIComponent(car.id)}&carName=${encodeURIComponent(car.name)}&plate=${encodeURIComponent(car.plateNumber)}`}
+                            className="w-full inline-flex items-center justify-center gap-2 py-3 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs sm:text-sm shadow-sm shadow-blue-600/20 transition-all active:scale-[0.98]"
+                          >
+                            <span>Ajukan Peminjaman</span>
+                            <ArrowRight size={15} />
+                          </Link>
+                        ) : borrowedByMe && activeLoan ? (
+                          <button
+                            type="button"
+                            onClick={() => handleFinishCarLoan(activeLoan.id, car.name)}
+                            className="w-full inline-flex items-center justify-center gap-2 py-3 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs sm:text-sm shadow-sm transition-all cursor-pointer active:scale-[0.98]"
+                          >
+                            <CheckCircle2 size={16} />
+                            <span>Selesai Peminjaman</span>
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled
+                            className="w-full py-3 px-4 rounded-xl bg-slate-100 text-slate-400 font-bold text-xs sm:text-sm cursor-not-allowed"
+                          >
+                            {isMaintOrDisabled ? car.status : 'Sedang Digunakan'}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          </section>
+        )}
+
+        {/* ================= RUANGAN RAPAT TAB ================= */}
+        {activeCategory === 'ruangan' && (
+          <section className="space-y-4">
+            <div className="flex items-center justify-between">
+              <p className="text-xs text-slate-500">
+                Pilih ruangan rapat dan jadwal yang diinginkan. Sistem otomatis mencegah bentrok jam.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-5">
+              {rooms.map((room) => {
+                const isDisabled = room.status === 'Perawatan' || room.status === 'Tidak Tersedia';
+                const activeBookingsForRoom = roomBookings.filter(
+                  (b) =>
+                    (b.room_id === room.id || b.room_name?.toLowerCase() === room.name.toLowerCase()) &&
+                    (b.status === 'Menunggu' || b.status === 'Disetujui')
+                );
+
+                // Check if room is occupied right now
+                const now = new Date();
+                const ongoingBooking = activeBookingsForRoom.find((b) => {
+                  const s = parseDateTime(b.start_date, b.start_time);
+                  const e = parseDateTime(b.end_date || b.start_date, b.end_time);
+                  return Boolean(s && e && now >= s && now <= e);
+                });
+
+                const myActiveBooking = activeBookingsForRoom.find((b) =>
+                  isOwnedByMe(b.user_id, b.division, b.borrower_name)
+                );
+
+                const todayBookings = activeBookingsForRoom.filter((b) => b.start_date === todayIso);
+                const facilityList = room.facilities
+                  ? room.facilities
+                      .split(',')
+                      .map((f) => f.trim())
+                      .filter(Boolean)
+                  : [];
+
+                return (
+                  <article
+                    key={room.id}
+                    className="bg-white rounded-3xl border border-slate-200/80 shadow-xs hover:shadow-md transition-all overflow-hidden flex flex-col"
+                  >
+                    {/* Room Photo Area */}
+                    <div className="relative w-full aspect-[16/10] bg-slate-100 overflow-hidden">
+                      <Image
+                        src={room.image || '/image/ruang-rapat-1.svg'}
+                        alt={room.name}
+                        fill
+                        sizes="(max-width: 768px) 100vw, 50vw"
+                        unoptimized={room.image.startsWith('data:') || room.image.endsWith('.svg')}
+                        className="object-cover"
+                      />
+
+                      <div className="absolute top-3.5 right-3.5 z-10">
+                        {isDisabled ? (
+                          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-red-50/95 text-red-600 border border-red-200 text-[11px] font-bold shadow-xs">
+                            <span className="w-2 h-2 rounded-full bg-red-500" />
+                            {room.status}
+                          </span>
+                        ) : ongoingBooking ? (
+                          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-50/95 text-amber-700 border border-amber-200 text-[11px] font-bold shadow-xs">
+                            <span className="w-2 h-2 rounded-full bg-amber-500 animate-pulse" />
+                            Sedang Dipakai ({ongoingBooking.end_time})
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-50/95 text-emerald-700 border border-emerald-200 text-[11px] font-bold shadow-xs">
+                            <span className="w-2 h-2 rounded-full bg-emerald-500" />
+                            Tersedia
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Room Details */}
+                    <div className="p-5 flex-1 flex flex-col justify-between space-y-4">
+                      <div className="space-y-3">
+                        <div>
+                          {room.location && room.location !== '-' && (
+                            <div className="flex items-center gap-1.5 text-[11px] font-semibold text-blue-600 mb-1">
+                              <MapPin size={13} />
+                              <span>{room.location}</span>
+                            </div>
+                          )}
+                          <h2 className="text-lg font-extrabold text-slate-900 leading-snug">
+                            {room.name}
+                          </h2>
+                        </div>
+
+                        {/* Facilities */}
+                        {facilityList.length > 0 && (
+                          <div className="flex flex-wrap items-center gap-2">
+                            {facilityList.slice(0, 5).map((fac) => (
+                              <span
+                                key={fac}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-50 text-slate-600 text-[11px] font-medium border border-slate-200/70"
+                              >
+                                <Sparkles size={11} className="text-blue-500" />
+                                {fac}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+
+                        {/* Upcoming / Today Schedule Preview */}
+                        <div className="bg-slate-50 rounded-2xl p-3 border border-slate-100 space-y-1.5">
+                          <div className="flex items-center gap-1.5 text-[11px] font-bold text-slate-600">
+                            <CalendarDays size={13} className="text-blue-600" />
+                            <span>Jadwal Hari Ini</span>
+                          </div>
+                          {todayBookings.length === 0 ? (
+                            <p className="text-[11px] text-emerald-600 font-medium">
+                              Belum ada jadwal rapat hari ini — bebas dipilih.
+                            </p>
+                          ) : (
+                            <div className="space-y-1">
+                              {todayBookings.slice(0, 3).map((b) => (
+                                <div
+                                  key={b.id}
+                                  className="flex items-center justify-between gap-2 text-[11px] bg-white px-2.5 py-1.5 rounded-lg border border-slate-200/70"
+                                >
+                                  <span className="font-mono font-bold text-blue-700 flex items-center gap-1 shrink-0">
+                                    <Clock size={11} />
+                                    {b.start_time} - {b.end_time}
+                                  </span>
+                                  <span className="text-slate-600 truncate">
+                                    {b.division || b.borrower_name}
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Room Action Buttons */}
+                      <div className="space-y-2 pt-1">
+                        {isDisabled ? (
+                          <button
+                            type="button"
+                            disabled
+                            className="w-full py-3 px-4 rounded-xl bg-slate-100 text-slate-400 font-bold text-xs sm:text-sm cursor-not-allowed"
+                          >
+                            Ruangan {room.status}
+                          </button>
+                        ) : (
+                          <Link
+                            href={`/peminjaman?type=room&roomId=${encodeURIComponent(room.id)}&roomName=${encodeURIComponent(room.name)}`}
+                            className="w-full inline-flex items-center justify-center gap-2 py-3 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs sm:text-sm shadow-sm shadow-blue-600/20 transition-all active:scale-[0.98]"
+                          >
+                            <span>Booking Ruang Rapat</span>
+                            <ArrowRight size={15} />
+                          </Link>
+                        )}
+
+                        {myActiveBooking && (
+                          <button
+                            type="button"
+                            onClick={() => handleFinishRoomBooking(myActiveBooking.id, room.name)}
+                            className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 font-bold text-xs transition-all cursor-pointer"
+                          >
+                            <CheckCircle2 size={15} />
+                            <span>Selesaikan Rapat Anda ({myActiveBooking.start_time}-{myActiveBooking.end_time})</span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          </section>
+        )}
       </main>
 
-      {/* Floating Bottom Dock */}
-      <div className="fixed bottom-3 left-0 right-0 z-50 flex justify-center pointer-events-auto">
-        <Dock items={dockItems} />
-      </div>
+      <BottomNav items={navItems} />
     </div>
   );
 }

@@ -1,5 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
+import bcrypt from 'bcryptjs';
 import pool from '../../lib/db';
+
+const isBcryptHash = (val: string) => /^\$2[aby]\$\d{2}\$/.test(val);
 
 // GET all users
 export async function GET() {
@@ -29,13 +32,17 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Role tidak valid' }, { status: 400 });
     }
 
+    const hashedPassword = isBcryptHash(String(password_hash))
+      ? String(password_hash)
+      : await bcrypt.hash(String(password_hash), 10);
+
     const result = await pool.query(
       `INSERT INTO users (username, password_hash, name, nip, division, phone, role, status)
        VALUES ($1, $2, $3, $4, $5, $6, $7, 'Aktif')
        RETURNING id, username, name, nip, division, phone, role, status, created_at`,
       [
         username,
-        password_hash,
+        hashedPassword,
         name || username,
         nip || '',
         division || '',

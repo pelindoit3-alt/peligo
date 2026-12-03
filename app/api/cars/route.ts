@@ -21,10 +21,10 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Nama dan nomor plat wajib diisi' }, { status: 400 });
     }
 
-    const maxResult = await pool.query(
+    const maxResult = await pool.query<{ display_order: number }>(
       'SELECT display_order FROM cars ORDER BY display_order DESC LIMIT 1'
     );
-    const nextOrder = (maxResult.rows[0]?.display_order ?? 0) + 1;
+    const nextOrder = Number(maxResult.rows[0]?.display_order ?? 0) + 1;
 
     const result = await pool.query(
       `INSERT INTO cars (name, plate_number, image, type, transmission, fuel, status, display_order)

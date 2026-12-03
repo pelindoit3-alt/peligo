@@ -4,11 +4,9 @@ import React, { useState, useEffect, Suspense } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
 import { useSearchParams, useRouter } from 'next/navigation';
-import { CARS, CarData } from '../data/cars';
-import Dock, { DockItemData } from '../components/Dock';
-import { VscHome, VscArchive } from 'react-icons/vsc';
-import { clearSession, getSession } from '../lib/auth';
 import {
+  Car,
+  DoorOpen,
   User,
   Phone,
   Building2,
@@ -16,141 +14,246 @@ import {
   FileText,
   Calendar,
   Clock,
-  Car,
-  Fuel,
-  Sliders,
+  Users,
   ShieldCheck,
-  CheckCircle2,
-  Edit3,
   Check,
-  LogOut
+  ArrowLeft,
+  ArrowRight,
+  AlertCircle,
+  Home,
+  History,
+  LogOut,
+  Loader2,
 } from 'lucide-react';
+import { INITIAL_CARS, CarData } from '../data/cars';
+import { INITIAL_ROOMS, RoomData } from '../data/rooms';
+import { clearSession, getSession } from '../lib/auth';
+import BottomNav, { BottomNavItem } from '../components/BottomNav';
 
-// Helper function to calculate duration between start and end date/time
-function calculateDuration(
-  startDateStr: string,
-  startTimeStr: string,
-  endDateStr: string,
-  endTimeStr: string
-): string {
-  if (!startDateStr || !endDateStr) return '';
-  const start = new Date(`${startDateStr}T${startTimeStr || '00:00'}`);
-  const end = new Date(`${endDateStr}T${endTimeStr || '00:00'}`);
-
-  if (isNaN(start.getTime()) || isNaN(end.getTime())) return '';
-  const diffMs = end.getTime() - start.getTime();
-  if (diffMs <= 0) return 'Waktu kembali harus setelah waktu pinjam';
-
-  const diffMinutes = Math.floor(diffMs / (1000 * 60));
-  const days = Math.floor(diffMinutes / (60 * 24));
-  const remainingHours = Math.floor((diffMinutes % (60 * 24)) / 60);
-
-  if (days > 0) {
-    if (remainingHours > 0) {
-      return `${days} Hari ${remainingHours} Jam`;
-    }
-    return `${days} Hari`;
-  }
-  if (remainingHours > 0) {
-    return `${remainingHours} Jam`;
-  }
-  return `${diffMinutes} Menit`;
+interface ApiCarRow {
+  id: string;
+  name: string;
+  plate_number: string;
+  image?: string;
+  type?: string;
+  transmission?: string;
+  fuel?: string;
+  status?: string;
 }
 
-// Helper to format date for display in Step 2 summary
-function formatDisplayDate(dateStr: string, timeStr: string): string {
-  if (!dateStr) return '-';
-  try {
-    const d = new Date(`${dateStr}T${timeStr || '00:00'}`);
-    if (isNaN(d.getTime())) return `${dateStr} • ${timeStr}`;
-    const day = String(d.getDate()).padStart(2, '0');
-    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
-    const month = months[d.getMonth()];
-    const year = d.getFullYear();
-    return `${day} ${month} ${year} • ${timeStr || '00:00'}`;
-  } catch {
-    return `${dateStr} • ${timeStr}`;
-  }
+interface ApiRoomRow {
+  id: string;
+  name: string;
+  location?: string;
+  capacity?: number;
+  facilities?: string;
+  image?: string;
+  status?: string;
+}
+
+interface RoomBookingSlot {
+  id: string;
+  room_id?: string | null;
+  room_name: string;
+  start_date: string;
+  start_time: string;
+  end_time: string;
+  borrower_name: string;
+  division?: string;
+  status: string;
+}
+
+function getTodayIso(): string {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+}
+
+function calculateRoomDuration(startDate: string, startTime: string, endTime: string): string {
+  if (!startDate || !startTime || !endTime) return '-';
+  const start = new Date(`${startDate}T${startTime}:00`);
+  const end = new Date(`${startDate}T${endTime}:00`);
+  if (isNaN(start.getTime()) || isNaN(end.getTime())) return '-';
+  const diffMins = Math.floor((end.getTime() - start.getTime()) / (1000 * 60));
+  if (diffMins <= 0) return 'Jam selesai harus setelah jam mulai';
+  const hours = Math.floor(diffMins / 60);
+  const mins = diffMins % 60;
+  if (hours > 0 && mins > 0) return `${hours} Jam ${mins} Menit`;
+  if (hours > 0) return `${hours} Jam`;
+  return `${mins} Menit`;
 }
 
 function PeminjamanContent() {
   const searchParams = useSearchParams();
   const router = useRouter();
 
-  // Read car info from URL params sent by dashboard (carId, carName, plate)
-  const carIdParam   = searchParams.get('carId')   || '';
-  const carNameParam = searchParams.get('carName') || '';
-  const plateParam   = searchParams.get('plate')   || '';
+  const typeParam = searchParams.get('type') === 'room' ? 'room' : 'car';
+  const carIdParam = searchParams.get('carId') || '';
+  const plateParam = searchParams.get('plate') || '';
+  const roomIdParam = searchParams.get('roomId') || '';
+  const roomNameParam = searchParams.get('roomName') || '';
 
-  // Build selectedCar from URL params first, fallback to static CARS
-  const fallbackCar = CARS.find(c => c.plateNumber === plateParam || c.id === carIdParam) || CARS[0];
-  const initialCar: CarData = carIdParam
-    ? {
-        id: carIdParam,
-        name: carNameParam || fallbackCar.name,
-        plateNumber: plateParam || fallbackCar.plateNumber,
-        image: fallbackCar.image,
-        type: fallbackCar.type,
-        transmission: fallbackCar.transmission,
-        fuel: fallbackCar.fuel,
-        status: fallbackCar.status,
-      }
-    : fallbackCar;
+  const [bookingType, setBookingType] = useState<'car' | 'room'>(typeParam);
+  const [step, setStep] = useState<1 | 2 | 3>(1);
 
-  const [selectedCar, setSelectedCar] = useState<CarData>(initialCar);
+  const [cars, setCars] = useState<CarData[]>(INITIAL_CARS);
+  const [rooms, setRooms] = useState<RoomData[]>(INITIAL_ROOMS);
+  const [roomSlots, setRoomSlots] = useState<RoomBookingSlot[]>([]);
 
-  // Stepper state (1: Detail Peminjaman, 2: Konfirmasi, 3: Selesai)
-  const [step, setStep] = useState<number>(1);
+  const [selectedCar, setSelectedCar] = useState<CarData>(
+    INITIAL_CARS.find((c) => c.id === carIdParam || c.plateNumber === plateParam) || INITIAL_CARS[0]
+  );
+  const [selectedRoom, setSelectedRoom] = useState<RoomData>(
+    INITIAL_ROOMS.find((r) => r.id === roomIdParam || r.name === roomNameParam) || INITIAL_ROOMS[0]
+  );
 
-  // Default initial state (empty so user can fill it in)
+  // Shared & specific form fields
   const [formData, setFormData] = useState({
     namaPeminjam: '',
     nomorTelepon: '',
     divisi: '',
+    // Car fields
     tujuan: '',
     keperluan: '',
     pengemudi: 'Saya Sendiri' as 'Saya Sendiri' | 'Driver Perusahaan',
-    persetujuan: false
+    // Room fields
+    tanggalRapat: getTodayIso(),
+    jamMulai: '09:00',
+    jamSelesai: '11:00',
+    jumlahPeserta: '5',
+    agendaRapat: '',
+    catatanRapat: '',
+    persetujuan: false,
   });
 
-  const [ticketId, setTicketId] = useState<string>('RSV-240520-0012');
-  const [submissionTime, setSubmissionTime] = useState<string>('');
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [errorMsg, setErrorMsg] = useState('');
+  const [ticketId, setTicketId] = useState('');
+  const [submissionTime, setSubmissionTime] = useState('');
 
-  // Auto-fill divisi from logged-in user session on mount
+  // Load live cars, rooms, bookings, and user session
   useEffect(() => {
-    const session = getSession();
-    if (session) {
-      const divisiDefault = session.division && session.division !== '-'
-        ? session.division
-        : session.username || '';
-      setFormData(prev => ({
-        ...prev,
-        divisi: prev.divisi || divisiDefault,
-      }));
-    }
-  }, []);
+    let active = true;
 
-  const handleNextStep = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (step === 1) {
-      setStep(2);
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-    } else if (step === 2) {
-      const now = new Date();
-      const months = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
-      const nowStr = `${now.getDate()} ${months[now.getMonth()]} ${now.getFullYear()} ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')} WIB`;
-      
-      const year = now.getFullYear();
-      const month = String(now.getMonth() + 1).padStart(2, '0');
-      const day = String(now.getDate()).padStart(2, '0');
-      const hours = String(now.getHours()).padStart(2, '0');
-      const mins = String(now.getMinutes()).padStart(2, '0');
-
-      const startDate = `${year}-${month}-${day}`;
-      const startTime = `${hours}:${mins}`;
+    async function loadInitial() {
+      const session = getSession();
+      if (session && active) {
+        const divDefault =
+          session.division && session.division !== '-' ? session.division : session.username || '';
+        setFormData((prev) => ({
+          ...prev,
+          namaPeminjam: prev.namaPeminjam || (session.name && !session.name.startsWith('Staff -') ? session.name : ''),
+          nomorTelepon: prev.nomorTelepon || session.phone || '',
+          divisi: prev.divisi || divDefault,
+        }));
+      }
 
       try {
-        const session = getSession();
+        const [carsRes, roomsRes, slotsRes] = await Promise.all([
+          fetch('/api/cars'),
+          fetch('/api/rooms'),
+          fetch('/api/room-bookings'),
+        ]);
+        const [carsJson, roomsJson, slotsJson] = await Promise.all([
+          carsRes.json(),
+          roomsRes.json(),
+          slotsRes.json(),
+        ]);
+
+        if (!active) return;
+
+        if (Array.isArray(carsJson.cars) && carsJson.cars.length > 0) {
+          const mappedCars: CarData[] = (carsJson.cars as ApiCarRow[]).map((c) => ({
+            id: c.id,
+            name: c.name,
+            plateNumber: c.plate_number,
+            image: c.image || '/image/DA 1150 NF.png',
+            type: c.type || 'SUV',
+            transmission: c.transmission || 'Automatic',
+            fuel: c.fuel || 'Bensin',
+            status: c.status || 'Tersedia',
+          }));
+          setCars(mappedCars);
+          const matchedCar =
+            mappedCars.find((c) => c.id === carIdParam || c.plateNumber === plateParam) || mappedCars[0];
+          if (matchedCar) setSelectedCar(matchedCar);
+        }
+
+        if (Array.isArray(roomsJson.rooms) && roomsJson.rooms.length > 0) {
+          const mappedRooms: RoomData[] = (roomsJson.rooms as ApiRoomRow[]).map((r) => ({
+            id: r.id,
+            name: r.name,
+            location: r.location || '',
+            capacity: Number(r.capacity) || 10,
+            facilities: r.facilities || '-',
+            image: r.image || '/image/ruang-rapat-1.svg',
+            status: r.status || 'Tersedia',
+          }));
+          setRooms(mappedRooms);
+          const matchedRoom =
+            mappedRooms.find((r) => r.id === roomIdParam || r.name === roomNameParam) || mappedRooms[0];
+          if (matchedRoom) setSelectedRoom(matchedRoom);
+        }
+
+        if (Array.isArray(slotsJson.bookings)) {
+          setRoomSlots(slotsJson.bookings as RoomBookingSlot[]);
+        }
+      } catch (err) {
+        console.error('Failed loading form reference data:', err);
+      }
+    }
+
+    void loadInitial();
+    return () => {
+      active = false;
+    };
+  }, [carIdParam, plateParam, roomIdParam, roomNameParam]);
+
+  const roomDuration = calculateRoomDuration(
+    formData.tanggalRapat,
+    formData.jamMulai,
+    formData.jamSelesai
+  );
+  const isRoomTimeInvalid =
+    bookingType === 'room' && roomDuration.startsWith('Jam selesai');
+
+  const bookedSlotsForSelectedDay = roomSlots.filter(
+    (s) =>
+      (s.room_id === selectedRoom.id || s.room_name.toLowerCase() === selectedRoom.name.toLowerCase()) &&
+      s.start_date === formData.tanggalRapat &&
+      (s.status === 'Menunggu' || s.status === 'Disetujui')
+  );
+
+  const handleStep1Submit = (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMsg('');
+
+    if (bookingType === 'room') {
+      if (isRoomTimeInvalid) {
+        setErrorMsg('Jam selesai rapat harus lebih besar dari jam mulai.');
+        return;
+      }
+    }
+
+    setStep(2);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleFinalSubmit = async () => {
+    if (!formData.persetujuan || isSubmitting) return;
+    setErrorMsg('');
+    setIsSubmitting(true);
+
+    const now = new Date();
+    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+    const nowStr = `${now.getDate()} ${months[now.getMonth()]} ${now.getFullYear()} ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')} WITA`;
+
+    try {
+      const session = getSession();
+
+      if (bookingType === 'car') {
+        const startDate = getTodayIso();
+        const startTime = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+
         const res = await fetch('/api/peminjaman', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -170,702 +273,757 @@ function PeminjamanContent() {
             duration: 'Berjalan',
             destination: formData.tujuan,
             purpose: formData.keperluan,
-            driver_option: formData.pengemudi
-          })
+            driver_option: formData.pengemudi,
+          }),
         });
 
         const json = await res.json();
-        if (json.error) {
-          console.error('API error:', json.error);
-          alert(`Gagal menyimpan peminjaman: ${json.error}`);
+        if (!res.ok || json.error) {
+          setErrorMsg(json.error || 'Gagal menyimpan pengajuan mobil.');
+          setIsSubmitting(false);
           return;
         }
-        if (json.peminjaman?.id) {
-          setTicketId(json.peminjaman.id);
-        } else {
-          setTicketId(`RSV-${Math.floor(100000 + Math.random() * 900000)}`);
+        setTicketId(json.peminjaman?.id || '-');
+      } else {
+        const res = await fetch('/api/room-bookings', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            user_id: session?.id || null,
+            borrower_name: formData.namaPeminjam || session?.name || 'Staff Pelindo',
+            nip: session?.nip || '',
+            phone: formData.nomorTelepon,
+            division: formData.divisi,
+            room_id: selectedRoom.id || null,
+            room_name: selectedRoom.name,
+            location: selectedRoom.location,
+            start_date: formData.tanggalRapat,
+            start_time: formData.jamMulai,
+            end_date: formData.tanggalRapat,
+            end_time: formData.jamSelesai,
+            duration: roomDuration,
+            participants: Number(formData.jumlahPeserta) || 1,
+            agenda: formData.agendaRapat,
+            notes: formData.catatanRapat,
+          }),
+        });
+
+        const json = await res.json();
+        if (!res.ok || json.error) {
+          setErrorMsg(json.error || 'Gagal menyimpan booking ruangan rapat.');
+          setIsSubmitting(false);
+          return;
         }
-      } catch (err) {
-        console.error('Failed to submit to Supabase:', err);
-        setTicketId(`RSV-${Math.floor(100000 + Math.random() * 900000)}`);
+        setTicketId(json.booking?.id || '-');
       }
 
       setSubmissionTime(nowStr);
       setStep(3);
       window.scrollTo({ top: 0, behavior: 'smooth' });
+    } catch {
+      setErrorMsg('Tidak dapat terhubung ke server. Periksa koneksi lalu coba lagi.');
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
-  const handlePrevStep = () => {
-    if (step === 1) {
-      router.push('/dashboard');
-    } else if (step === 2) {
-      setStep(1);
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-    } else {
-      router.push('/dashboard');
-    }
-  };
-
-  // Dock items (Home, Archive, Keluar with door icon)
-  const dockItems: DockItemData[] = [
+  const navItems: BottomNavItem[] = [
     {
-      icon: <VscHome size={22} className="text-slate-800" />,
-      label: 'Home',
-      onClick: () => router.push('/dashboard')
+      id: 'home',
+      label: 'Beranda',
+      icon: <Home size={19} />,
+      onClick: () => router.push('/dashboard'),
     },
     {
-      icon: <VscArchive size={22} className="text-slate-800" />,
-      label: 'Archive',
-      onClick: () => router.push('/riwayat')
+      id: 'riwayat',
+      label: 'Riwayat',
+      icon: <History size={19} />,
+      onClick: () => router.push('/riwayat'),
     },
     {
-      icon: <LogOut size={22} className="text-slate-800" />,
+      id: 'logout',
       label: 'Keluar',
+      icon: <LogOut size={19} />,
+      danger: true,
       onClick: () => {
         clearSession();
         router.push('/login');
-      }
-    }
+      },
+    },
   ];
 
   return (
-    <div className="min-h-screen w-full bg-[#eaf4fd] text-slate-900 font-sans pb-32 pt-8 px-4 sm:px-6 lg:px-12 relative overflow-x-hidden">
-      
-      {/* Main Container */}
-      <div className="max-w-6xl mx-auto">
-        
-        {/* Header Title (Hidden in Step 3 to match media_1788234782263.png) */}
+    <div className="min-h-screen bg-[#eaf4fd] text-slate-900 font-sans pb-28 pt-5 px-4 sm:px-6">
+      <div className="max-w-4xl mx-auto space-y-5">
+        {/* Top Navigation & Title */}
         {step < 3 && (
-          <div className="text-center mb-8">
-            <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
-              {step === 1 && 'Detail Peminjaman'}
-              {step === 2 && 'Konfirmasi Peminjaman'}
-            </h1>
+          <div className="space-y-4">
+            <div className="flex items-center justify-between gap-3">
+              <button
+                type="button"
+                onClick={() => (step === 2 ? setStep(1) : router.push('/dashboard'))}
+                className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-600 hover:text-blue-600 bg-white px-3 py-2 rounded-xl border border-slate-200/80 shadow-2xs cursor-pointer"
+              >
+                <ArrowLeft size={15} />
+                <span>Kembali</span>
+              </button>
 
-            {/* Stepper Wizard Bar */}
-            <div className="flex items-center justify-center gap-3 mt-5">
-              {/* Step 1 */}
-              <div className="flex flex-col items-center">
-                <div
-                  className={`w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold transition-colors ${
-                    step > 1
-                      ? 'bg-blue-600 text-white'
-                      : step === 1
-                      ? 'bg-blue-600 text-white shadow-[0_0_12px_rgba(37,99,235,0.4)]'
-                      : 'bg-slate-200 text-slate-500'
-                  }`}
-                >
-                  {step > 1 ? <Check size={14} strokeWidth={3} /> : '1'}
-                </div>
-                <span
-                  className={`text-[11px] font-semibold mt-1.5 ${
-                    step >= 1 ? 'text-blue-600 font-bold' : 'text-slate-400'
-                  }`}
-                >
-                  Detail Peminjaman
-                </span>
-              </div>
-
-              {/* Line 1-2 */}
-              <div
-                className={`w-16 sm:w-24 h-0.5 -mt-4 transition-colors ${
-                  step >= 2 ? 'bg-blue-600' : 'bg-slate-200'
-                }`}
-              />
-
-              {/* Step 2 */}
-              <div className="flex flex-col items-center">
-                <div
-                  className={`w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold transition-colors ${
-                    step > 2
-                      ? 'bg-blue-600 text-white'
-                      : step === 2
-                      ? 'bg-blue-600 text-white shadow-[0_0_12px_rgba(37,99,235,0.4)]'
-                      : 'bg-slate-200 text-slate-500'
-                  }`}
-                >
-                  {step > 2 ? <Check size={14} strokeWidth={3} /> : '2'}
-                </div>
-                <span
-                  className={`text-[11px] font-semibold mt-1.5 ${
-                    step >= 2 ? 'text-blue-600 font-bold' : 'text-slate-400'
-                  }`}
-                >
-                  Konfirmasi
-                </span>
-              </div>
-
-              {/* Line 2-3 */}
-              <div
-                className={`w-16 sm:w-24 h-0.5 -mt-4 transition-colors ${
-                  step >= 3 ? 'bg-blue-600' : 'bg-slate-200'
-                }`}
-              />
-
-              {/* Step 3 */}
-              <div className="flex flex-col items-center">
-                <div
-                  className={`w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold transition-colors ${
-                    step === 3
-                      ? 'bg-blue-600 text-white shadow-[0_0_12px_rgba(37,99,235,0.4)]'
-                      : 'bg-slate-200 text-slate-500'
-                  }`}
-                >
-                  {step === 3 ? '3' : '3'}
-                </div>
-                <span
-                  className={`text-[11px] font-semibold mt-1.5 ${
-                    step === 3 ? 'text-blue-600 font-bold' : 'text-slate-400'
-                  }`}
-                >
-                  Selesai
-                </span>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* ========================================================================= */}
-        {/* STEP 1: FORM DETAIL PEMINJAMAN (Matches media_1788233950346.png) */}
-        {/* ========================================================================= */}
-        {step === 1 && (
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-            
-            {/* Left Card: Mobil yang Dipilih */}
-            <div className="lg:col-span-4 bg-white rounded-2xl p-6 shadow-sm border border-slate-200/80 flex flex-col items-center text-center">
-              <div className="w-full text-left font-bold text-xs text-slate-800 mb-2">
-                Mobil yang Dipilih
-              </div>
-
-              {/* Car Image Preview */}
-              <div className="relative w-full aspect-[16/10] my-2 flex items-center justify-center">
-                <Image
-                  src={selectedCar.image}
-                  alt={selectedCar.name}
-                  fill
-                  className="object-contain drop-shadow-md"
-                />
-              </div>
-
-              <h3 className="text-base font-bold text-slate-900 mt-1">
-                {selectedCar.name}
-              </h3>
-              <p className="text-xs text-slate-500 font-mono font-medium">
-                {selectedCar.plateNumber}
-              </p>
-
-              {/* Change car selection toggle */}
-              <div className="mt-4 pt-4 border-t border-slate-100 w-full flex justify-center">
-                <button
-                  type="button"
-                  onClick={() => {
-                    const currentIndex = CARS.findIndex(c => c.id === selectedCar.id);
-                    const nextIndex = (currentIndex + 1) % CARS.length;
-                    setSelectedCar(CARS[nextIndex]);
-                  }}
-                  className="text-xs font-semibold text-blue-600 hover:text-blue-700 flex items-center gap-1.5 cursor-pointer py-1 px-3 rounded-lg hover:bg-blue-50 transition-colors"
-                >
-                  <Edit3 size={13} />
-                  <span>Ubah Pilihan</span>
-                </button>
-              </div>
-            </div>
-
-            {/* Right Card: Informasi Peminjaman Form */}
-            <div className="lg:col-span-8 bg-white rounded-2xl p-6 sm:p-8 shadow-sm border border-slate-200/80">
-              <h2 className="text-xs font-bold text-slate-800 pb-3 mb-5 border-b border-slate-100">
-                Informasi Peminjaman
-              </h2>
-
-              <form onSubmit={handleNextStep} className="space-y-4">
-                {/* Row 1: Nama & No Telepon */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div className="space-y-1.5">
-                    <label className="text-[11px] font-medium text-slate-600">
-                      Nama Peminjam
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      placeholder="Nama lengkap peminjam"
-                      value={formData.namaPeminjam ?? ''}
-                      onChange={e => setFormData({ ...formData, namaPeminjam: e.target.value })}
-                      className="w-full px-3.5 py-2 rounded-lg border border-slate-200 text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 transition-all bg-white"
-                    />
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <label className="text-[11px] font-medium text-slate-600">
-                      Nomor Telepon
-                    </label>
-                    <input
-                      type="tel"
-                      required
-                      placeholder="0812 3456 7890"
-                      value={formData.nomorTelepon ?? ''}
-                      onChange={e => setFormData({ ...formData, nomorTelepon: e.target.value })}
-                      className="w-full px-3.5 py-2 rounded-lg border border-slate-200 text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 transition-all bg-white"
-                    />
-                  </div>
-                </div>
-
-                {/* Row 2: Divisi & Tujuan */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div className="space-y-1.5">
-                    <label className="text-[11px] font-medium text-slate-600">
-                      Divisi
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      placeholder="Contoh: Operasi Pelabuhan"
-                      value={formData.divisi ?? ''}
-                      onChange={e => setFormData({ ...formData, divisi: e.target.value })}
-                      className="w-full px-3.5 py-2 rounded-lg border border-slate-200 text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 transition-all bg-white"
-                    />
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <label className="text-[11px] font-medium text-slate-600">
-                      Tujuan / Lokasi Perjalanan
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      placeholder="Contoh: Kantor Pelindo Regional 3, Banjarmasin"
-                      value={formData.tujuan ?? ''}
-                      onChange={e => setFormData({ ...formData, tujuan: e.target.value })}
-                      className="w-full px-3.5 py-2 rounded-lg border border-slate-200 text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 transition-all bg-white"
-                    />
-                  </div>
-                </div>
-
-                {/* Row 3: Keperluan */}
-                <div className="space-y-1.5">
-                  <label className="text-[11px] font-medium text-slate-600">
-                    Keperluan
-                  </label>
-                  <textarea
-                    rows={2}
-                    required
-                    placeholder="Kunjungan kerja dan koordinasi operasional pelabuhan."
-                    value={formData.keperluan ?? ''}
-                    onChange={e => setFormData({ ...formData, keperluan: e.target.value })}
-                    className="w-full px-3.5 py-2 rounded-lg border border-slate-200 text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 transition-all bg-white resize-none"
-                  />
-                </div>
-
-                {/* Row 4: Tanggal & Waktu Peminjaman */}
-                {/* Row 4: Pengemudi */}
-                <div className="space-y-1.5 pt-1">
-                  <label className="text-[11px] font-medium text-slate-600">
-                    Pengemudi
-                  </label>
-                  <div className="flex items-center gap-5 pt-1.5">
-                      <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
-                        <input
-                          type="radio"
-                          name="pengemudi"
-                          checked={formData.pengemudi === 'Saya Sendiri'}
-                          onChange={() => setFormData({ ...formData, pengemudi: 'Saya Sendiri' })}
-                          className="w-3.5 h-3.5 text-blue-600 focus:ring-blue-500 cursor-pointer"
-                        />
-                        <span>Saya Sendiri</span>
-                      </label>
-
-                      <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
-                        <input
-                          type="radio"
-                          name="pengemudi"
-                          checked={formData.pengemudi === 'Driver Perusahaan'}
-                          onChange={() => setFormData({ ...formData, pengemudi: 'Driver Perusahaan' })}
-                          className="w-3.5 h-3.5 text-blue-600 focus:ring-blue-500 cursor-pointer"
-                        />
-                        <span>Driver Perusahaan</span>
-                      </label>
-                    </div>
-                  </div>
-
-                {/* Action Buttons */}
-                <div className="flex items-center justify-between pt-6 mt-4 border-t border-slate-100">
+              {/* Category Switcher in Step 1 */}
+              {step === 1 && (
+                <div className="bg-white p-1 rounded-xl border border-slate-200/80 inline-flex gap-1 shadow-2xs">
                   <button
                     type="button"
-                    onClick={handlePrevStep}
-                    className="px-6 py-2 rounded-lg border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors"
+                    onClick={() => {
+                      setBookingType('car');
+                      setErrorMsg('');
+                    }}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                      bookingType === 'car'
+                        ? 'bg-[#00529c] text-white'
+                        : 'text-slate-600 hover:bg-slate-50'
+                    }`}
                   >
-                    Kembali
+                    <Car size={14} />
+                    <span>Mobil</span>
                   </button>
-
                   <button
-                    type="submit"
-                    className="px-6 py-2 bg-blue-600 hover:bg-blue-700 text-white font-semibold text-xs rounded-lg shadow-md transition-all flex items-center gap-2 cursor-pointer"
+                    type="button"
+                    onClick={() => {
+                      setBookingType('room');
+                      setErrorMsg('');
+                    }}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                      bookingType === 'room'
+                        ? 'bg-[#00529c] text-white'
+                        : 'text-slate-600 hover:bg-slate-50'
+                    }`}
                   >
-                    <span>Lanjutkan</span>
-                    <span className="text-sm">→</span>
+                    <DoorOpen size={14} />
+                    <span>Ruang Rapat</span>
                   </button>
                 </div>
-              </form>
+              )}
             </div>
 
+            <div className="text-center space-y-3">
+              <h1 className="text-xl sm:text-2xl font-extrabold text-slate-900 tracking-tight">
+                {step === 1
+                  ? bookingType === 'car'
+                    ? 'Form Peminjaman Mobil'
+                    : 'Form Booking Ruang Rapat'
+                  : 'Konfirmasi Pengajuan'}
+              </h1>
+
+              {/* Compact Stepper */}
+              <div className="flex items-center justify-center gap-2 sm:gap-3 text-[11px] font-bold">
+                <div className="flex items-center gap-1.5 text-blue-600">
+                  <span className="w-6 h-6 rounded-full bg-blue-600 text-white flex items-center justify-center">
+                    {step > 1 ? <Check size={13} strokeWidth={3} /> : '1'}
+                  </span>
+                  <span>Detail</span>
+                </div>
+                <div className={`w-10 sm:w-16 h-0.5 ${step >= 2 ? 'bg-blue-600' : 'bg-slate-300'}`} />
+                <div className={`flex items-center gap-1.5 ${step >= 2 ? 'text-blue-600' : 'text-slate-400'}`}>
+                  <span
+                    className={`w-6 h-6 rounded-full flex items-center justify-center ${
+                      step >= 2 ? 'bg-blue-600 text-white' : 'bg-slate-200 text-slate-500'
+                    }`}
+                  >
+                    2
+                  </span>
+                  <span>Konfirmasi</span>
+                </div>
+                <div className="w-10 sm:w-16 h-0.5 bg-slate-300" />
+                <div className="flex items-center gap-1.5 text-slate-400">
+                  <span className="w-6 h-6 rounded-full bg-slate-200 text-slate-500 flex items-center justify-center">
+                    3
+                  </span>
+                  <span>Selesai</span>
+                </div>
+              </div>
+            </div>
           </div>
         )}
 
-        {/* ========================================================================= */}
-        {/* STEP 2: KONFIRMASI PEMINJAMAN (Matches media_1788234053800.png) */}
-        {/* ========================================================================= */}
-        {step === 2 && (
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-            
-            {/* Main Left Card: Ringkasan Peminjaman */}
-            <div className="lg:col-span-8 bg-white rounded-2xl p-6 sm:p-8 shadow-sm border border-slate-200/80">
-              
-              {/* Header Bar */}
-              <div className="flex items-center justify-between pb-4 mb-5 border-b border-slate-100">
-                <h2 className="text-xs font-bold text-slate-800">
-                  Ringkasan Peminjaman
-                </h2>
-                <button
-                  type="button"
-                  onClick={() => setStep(1)}
-                  className="text-xs font-semibold text-blue-600 hover:underline flex items-center gap-1 cursor-pointer"
-                >
-                  <Edit3 size={13} />
-                  <span>Edit Detail</span>
-                </button>
-              </div>
+        {/* Error Alert */}
+        {errorMsg && step < 3 && (
+          <div className="bg-red-50 border border-red-200 text-red-700 rounded-2xl p-4 text-xs font-semibold flex items-start gap-2.5 shadow-2xs">
+            <AlertCircle size={17} className="shrink-0 mt-0.5 text-red-500" />
+            <span>{errorMsg}</span>
+          </div>
+        )}
 
-              {/* Summary Content Body */}
-              <div className="grid grid-cols-1 sm:grid-cols-12 gap-6 items-center">
-                
-                {/* Left Mini Car Card */}
-                <div className="sm:col-span-4 bg-slate-50/80 rounded-xl p-4 border border-slate-200/70 flex flex-col items-center text-center">
-                  <span className="text-[10px] font-bold text-blue-600 uppercase tracking-wider mb-1">
-                    Mobil yang Dipilih
-                  </span>
+        {/* ================= STEP 1: FORM ================= */}
+        {step === 1 && (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+            {/* Selected Facility Card */}
+            <div className="lg:col-span-4 bg-white rounded-3xl p-5 border border-slate-200/80 shadow-xs space-y-3">
+              <p className="text-[11px] font-bold text-blue-600 uppercase tracking-wider">
+                {bookingType === 'car' ? 'Mobil Dipilih' : 'Ruangan Dipilih'}
+              </p>
 
-                  <div className="relative w-full aspect-[16/10] my-2">
+              {bookingType === 'car' ? (
+                <>
+                  <div className="relative w-full aspect-[16/10] bg-slate-50 rounded-2xl overflow-hidden">
                     <Image
                       src={selectedCar.image}
                       alt={selectedCar.name}
                       fill
-                      className="object-contain"
+                      sizes="(max-width: 1024px) 100vw, 33vw"
+                      loading="eager"
+                      unoptimized={selectedCar.image.startsWith('data:') || selectedCar.image.endsWith('.svg')}
+                      className="object-contain p-2"
+                    />
+                  </div>
+                  <div>
+                    <h2 className="text-base font-extrabold text-slate-900">{selectedCar.name}</h2>
+                    <p className="text-xs font-mono font-bold text-blue-600">{selectedCar.plateNumber}</p>
+                    <p className="text-[11px] text-slate-500 mt-1">
+                      {selectedCar.type} • {selectedCar.transmission} • {selectedCar.fuel}
+                    </p>
+                  </div>
+
+                  {/* Live Car Selector */}
+                  {cars.length > 1 && (
+                    <div className="pt-2 border-t border-slate-100">
+                      <label className="text-[11px] font-semibold text-slate-500 block mb-1">
+                        Ganti Mobil
+                      </label>
+                      <select
+                        value={selectedCar.id}
+                        onChange={(e) => {
+                          const found = cars.find((c) => c.id === e.target.value);
+                          if (found) setSelectedCar(found);
+                        }}
+                        className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 text-xs font-semibold text-slate-800 focus:outline-none focus:border-blue-500"
+                      >
+                        {cars.map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {c.name} ({c.plateNumber})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+                </>
+              ) : (
+                <>
+                  <div className="relative w-full aspect-[16/10] bg-slate-100 rounded-2xl overflow-hidden">
+                    <Image
+                      src={selectedRoom.image || '/image/ruang-rapat-1.svg'}
+                      alt={selectedRoom.name}
+                      fill
+                      sizes="(max-width: 1024px) 100vw, 33vw"
+                      loading="eager"
+                      unoptimized={selectedRoom.image.startsWith('data:') || selectedRoom.image.endsWith('.svg')}
+                      className="object-cover"
+                    />
+                  </div>
+                  <div>
+                    <h2 className="text-base font-extrabold text-slate-900">{selectedRoom.name}</h2>
+                    {selectedRoom.location && selectedRoom.location !== '-' && (
+                      <p className="text-xs font-semibold text-blue-600">{selectedRoom.location}</p>
+                    )}
+                    <p className="text-[11px] text-slate-500 mt-1">
+                      {selectedRoom.facilities}
+                    </p>
+                  </div>
+
+                  {/* Live Room Selector */}
+                  {rooms.length > 1 && (
+                    <div className="pt-2 border-t border-slate-100">
+                      <label className="text-[11px] font-semibold text-slate-500 block mb-1">
+                        Pilih Ruangan Rapat
+                      </label>
+                      <select
+                        value={selectedRoom.id}
+                        onChange={(e) => {
+                          const found = rooms.find((r) => r.id === e.target.value);
+                          if (found) setSelectedRoom(found);
+                        }}
+                        className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 text-xs font-semibold text-slate-800 focus:outline-none focus:border-blue-500"
+                      >
+                        {rooms.map((r) => (
+                          <option key={r.id} value={r.id}>
+                            {r.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+
+                  {/* Existing Booked Slots on Chosen Date */}
+                  <div className="bg-blue-50/70 rounded-xl p-3 border border-blue-100 space-y-1.5">
+                    <p className="text-[11px] font-bold text-blue-800">
+                      Jadwal Terisi ({formData.tanggalRapat})
+                    </p>
+                    {bookedSlotsForSelectedDay.length === 0 ? (
+                      <p className="text-[11px] text-emerald-700 font-medium">
+                        Kosong seharian — semua jam tersedia.
+                      </p>
+                    ) : (
+                      <ul className="space-y-1 text-[11px]">
+                        {bookedSlotsForSelectedDay.map((s) => (
+                          <li key={s.id} className="flex justify-between text-slate-700 bg-white px-2 py-1 rounded-lg">
+                            <span className="font-mono font-bold text-red-600">
+                              {s.start_time} - {s.end_time}
+                            </span>
+                            <span className="truncate ml-2">{s.division || s.borrower_name}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                </>
+              )}
+            </div>
+
+            {/* Form Card */}
+            <form
+              onSubmit={handleStep1Submit}
+              className="lg:col-span-8 bg-white rounded-3xl p-5 sm:p-7 border border-slate-200/80 shadow-xs space-y-4"
+            >
+              <h2 className="text-sm font-extrabold text-slate-900 pb-3 border-b border-slate-100">
+                Data Peminjam & Detail {bookingType === 'car' ? 'Perjalanan' : 'Rapat'}
+              </h2>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="space-y-1.5">
+                  <label className="text-xs font-semibold text-slate-700">Nama Peminjam</label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="Nama lengkap"
+                    value={formData.namaPeminjam}
+                    onChange={(e) => setFormData({ ...formData, namaPeminjam: e.target.value })}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-xs text-slate-900 focus:outline-none focus:border-blue-500 bg-slate-50/50 focus:bg-white"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="text-xs font-semibold text-slate-700">Nomor Telepon / WA</label>
+                  <input
+                    type="tel"
+                    required
+                    placeholder="0812 3456 7890"
+                    value={formData.nomorTelepon}
+                    onChange={(e) => setFormData({ ...formData, nomorTelepon: e.target.value })}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-xs text-slate-900 focus:outline-none focus:border-blue-500 bg-slate-50/50 focus:bg-white"
+                  />
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-xs font-semibold text-slate-700">Divisi / Unit</label>
+                <input
+                  type="text"
+                  required
+                  placeholder="Contoh: Operasi Pelabuhan"
+                  value={formData.divisi}
+                  onChange={(e) => setFormData({ ...formData, divisi: e.target.value })}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-xs text-slate-900 focus:outline-none focus:border-blue-500 bg-slate-50/50 focus:bg-white"
+                />
+              </div>
+
+              {bookingType === 'car' ? (
+                <>
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-semibold text-slate-700">Tujuan / Lokasi Perjalanan</label>
+                    <input
+                      type="text"
+                      required
+                      placeholder="Contoh: Kantor Pelindo Regional 3, Banjarmasin"
+                      value={formData.tujuan}
+                      onChange={(e) => setFormData({ ...formData, tujuan: e.target.value })}
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-xs text-slate-900 focus:outline-none focus:border-blue-500 bg-slate-50/50 focus:bg-white"
                     />
                   </div>
 
-                  <span className="text-[10px] font-bold text-blue-700 bg-blue-100 px-2 py-0.5 rounded-full mb-1">
-                    {selectedCar.type}
-                  </span>
-                  <h4 className="text-sm font-bold text-slate-900 leading-tight">
-                    {selectedCar.name}
-                  </h4>
-                  <p className="text-xs text-slate-500 font-mono font-medium">
-                    {selectedCar.plateNumber}
-                  </p>
-                </div>
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-semibold text-slate-700">Keperluan Dinas</label>
+                    <textarea
+                      rows={3}
+                      required
+                      placeholder="Kunjungan kerja dan koordinasi operasional pelabuhan."
+                      value={formData.keperluan}
+                      onChange={(e) => setFormData({ ...formData, keperluan: e.target.value })}
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-xs text-slate-900 focus:outline-none focus:border-blue-500 bg-slate-50/50 focus:bg-white resize-none"
+                    />
+                  </div>
 
-                {/* Right Details Grid */}
-                <div className="sm:col-span-8 grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
-                  
-                  {/* Nama Peminjam */}
-                  <div className="flex items-start gap-2.5">
-                    <div className="w-6 h-6 rounded-md bg-blue-50 text-blue-600 flex items-center justify-center shrink-0 mt-0.5">
-                      <User size={13} />
+                  <div className="space-y-2">
+                    <label className="text-xs font-semibold text-slate-700 block">Layanan Pengemudi</label>
+                    <div className="grid grid-cols-2 gap-3">
+                      {(['Saya Sendiri', 'Driver Perusahaan'] as const).map((opt) => (
+                        <button
+                          key={opt}
+                          type="button"
+                          onClick={() => setFormData({ ...formData, pengemudi: opt })}
+                          className={`py-2.5 px-3 rounded-xl border text-xs font-bold transition-all cursor-pointer ${
+                            formData.pengemudi === opt
+                              ? 'bg-blue-50 border-blue-500 text-blue-700'
+                              : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
+                          }`}
+                        >
+                          {opt}
+                        </button>
+                      ))}
                     </div>
-                    <div>
-                      <span className="text-[10px] text-slate-400 block font-medium">Nama Peminjam</span>
-                      <span className="font-semibold text-slate-800">{formData.namaPeminjam || '-'}</span>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div className="space-y-1.5">
+                      <label className="text-xs font-semibold text-slate-700">Tanggal Rapat</label>
+                      <input
+                        type="date"
+                        required
+                        value={formData.tanggalRapat}
+                        onChange={(e) => setFormData({ ...formData, tanggalRapat: e.target.value })}
+                        className="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-xs text-slate-900 focus:outline-none focus:border-blue-500 bg-slate-50/50 focus:bg-white"
+                      />
+                    </div>
+                    <div className="space-y-1.5">
+                      <label className="text-xs font-semibold text-slate-700">Jam Mulai</label>
+                      <input
+                        type="time"
+                        required
+                        value={formData.jamMulai}
+                        onChange={(e) => setFormData({ ...formData, jamMulai: e.target.value })}
+                        className="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-xs text-slate-900 focus:outline-none focus:border-blue-500 bg-slate-50/50 focus:bg-white"
+                      />
+                    </div>
+                    <div className="space-y-1.5">
+                      <label className="text-xs font-semibold text-slate-700">Jam Selesai</label>
+                      <input
+                        type="time"
+                        required
+                        value={formData.jamSelesai}
+                        onChange={(e) => setFormData({ ...formData, jamSelesai: e.target.value })}
+                        className="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-xs text-slate-900 focus:outline-none focus:border-blue-500 bg-slate-50/50 focus:bg-white"
+                      />
                     </div>
                   </div>
 
-                  {/* Nomor Telepon */}
-                  <div className="flex items-start gap-2.5">
-                    <div className="w-6 h-6 rounded-md bg-blue-50 text-blue-600 flex items-center justify-center shrink-0 mt-0.5">
-                      <Phone size={13} />
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div className="space-y-1.5">
+                      <label className="text-xs font-semibold text-slate-700">
+                        Estimasi Jumlah Peserta
+                      </label>
+                      <input
+                        type="number"
+                        min={1}
+                        required
+                        value={formData.jumlahPeserta}
+                        onChange={(e) => setFormData({ ...formData, jumlahPeserta: e.target.value })}
+                        className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-xs text-slate-900 focus:outline-none focus:border-blue-500 bg-slate-50/50 focus:bg-white"
+                      />
                     </div>
-                    <div>
-                      <span className="text-[10px] text-slate-400 block font-medium">Nomor Telepon</span>
-                      <span className="font-semibold text-slate-800">{formData.nomorTelepon || '-'}</span>
+
+                    <div className="space-y-1.5">
+                      <label className="text-xs font-semibold text-slate-700">Durasi Rapat</label>
+                      <div
+                        className={`px-3.5 py-2.5 rounded-xl border text-xs font-bold ${
+                          isRoomTimeInvalid
+                            ? 'bg-red-50 border-red-200 text-red-600'
+                            : 'bg-blue-50 border-blue-100 text-blue-700'
+                        }`}
+                      >
+                        {roomDuration}
+                      </div>
                     </div>
                   </div>
 
-                  {/* Divisi */}
-                  <div className="flex items-start gap-2.5">
-                    <div className="w-6 h-6 rounded-md bg-blue-50 text-blue-600 flex items-center justify-center shrink-0 mt-0.5">
-                      <Building2 size={13} />
-                    </div>
-                    <div>
-                      <span className="text-[10px] text-slate-400 block font-medium">Divisi</span>
-                      <span className="font-semibold text-slate-800">{formData.divisi || '-'}</span>
-                    </div>
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-semibold text-slate-700">Agenda / Judul Rapat</label>
+                    <input
+                      type="text"
+                      required
+                      placeholder="Contoh: Rapat Evaluasi Operasional Mingguan"
+                      value={formData.agendaRapat}
+                      onChange={(e) => setFormData({ ...formData, agendaRapat: e.target.value })}
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-xs text-slate-900 focus:outline-none focus:border-blue-500 bg-slate-50/50 focus:bg-white"
+                    />
                   </div>
 
-                  {/* Tujuan */}
-                  <div className="flex items-start gap-2.5">
-                    <div className="w-6 h-6 rounded-md bg-blue-50 text-blue-600 flex items-center justify-center shrink-0 mt-0.5">
-                      <MapPin size={13} />
-                    </div>
-                    <div>
-                      <span className="text-[10px] text-slate-400 block font-medium">Tujuan / Lokasi Perjalanan</span>
-                      <span className="font-semibold text-slate-800">{formData.tujuan || '-'}</span>
-                    </div>
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-semibold text-slate-700">
+                      Catatan / Kebutuhan Tambahan <span className="text-slate-400 font-normal">(Opsional)</span>
+                    </label>
+                    <textarea
+                      rows={2}
+                      placeholder="Contoh: Butuh kabel HDMI, proyektor, atau konsumsi rapat."
+                      value={formData.catatanRapat}
+                      onChange={(e) => setFormData({ ...formData, catatanRapat: e.target.value })}
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-xs text-slate-900 focus:outline-none focus:border-blue-500 bg-slate-50/50 focus:bg-white resize-none"
+                    />
                   </div>
+                </>
+              )}
 
-                  {/* Keperluan (Full) */}
-                  <div className="sm:col-span-2 flex items-start gap-2.5">
-                    <div className="w-6 h-6 rounded-md bg-blue-50 text-blue-600 flex items-center justify-center shrink-0 mt-0.5">
-                      <FileText size={13} />
-                    </div>
-                    <div>
-                      <span className="text-[10px] text-slate-400 block font-medium">Keperluan</span>
-                      <span className="font-medium text-slate-700 leading-relaxed">{formData.keperluan || '-'}</span>
-                    </div>
-                  </div>
-
-                  {/* Jenis Pengemudi */}
-                  <div className="flex items-start gap-2.5">
-                    <div className="w-6 h-6 rounded-md bg-blue-50 text-blue-600 flex items-center justify-center shrink-0 mt-0.5">
-                      <User size={13} />
-                    </div>
-                    <div>
-                      <span className="text-[10px] text-slate-400 block font-medium">Jenis Pengemudi</span>
-                      <span className="font-semibold text-slate-800">{formData.pengemudi}</span>
-                    </div>
-                  </div>
-
-                  {/* Transmisi */}
-                  <div className="flex items-start gap-2.5">
-                    <div className="w-6 h-6 rounded-md bg-blue-50 text-blue-600 flex items-center justify-center shrink-0 mt-0.5">
-                      <Sliders size={13} />
-                    </div>
-                    <div>
-                      <span className="text-[10px] text-slate-400 block font-medium">Transmisi</span>
-                      <span className="font-semibold text-slate-800">{selectedCar.transmission}</span>
-                    </div>
-                  </div>
-
-                  {/* Bahan Bakar */}
-                  <div className="flex items-start gap-2.5">
-                    <div className="w-6 h-6 rounded-md bg-blue-50 text-blue-600 flex items-center justify-center shrink-0 mt-0.5">
-                      <Fuel size={13} />
-                    </div>
-                    <div>
-                      <span className="text-[10px] text-slate-400 block font-medium">Bahan Bakar</span>
-                      <span className="font-semibold text-slate-800">{selectedCar.fuel}</span>
-                    </div>
-                  </div>
-
-                </div>
-              </div>
-
-              {/* Disclaimer Checkbox */}
-              <div className="mt-6 pt-5 border-t border-slate-100 flex items-start gap-2.5">
-                <input
-                  type="checkbox"
-                  id="persetujuan"
-                  checked={formData.persetujuan}
-                  onChange={e => setFormData({ ...formData, persetujuan: e.target.checked })}
-                  className="w-4 h-4 text-blue-600 rounded mt-0.5 cursor-pointer"
-                />
-                <label htmlFor="persetujuan" className="text-[11px] text-slate-600 leading-snug cursor-pointer select-none">
-                  Saya menyatakan bahwa data di atas sudah benar dan akan mematuhi peraturan peminjaman mobil dinas.
-                </label>
-              </div>
-
-              {/* Action Buttons */}
-              <div className="flex items-center justify-between pt-6 mt-4 border-t border-slate-100">
+              <div className="pt-4 border-t border-slate-100 flex items-center justify-end">
                 <button
-                  type="button"
-                  onClick={() => setStep(1)}
-                  className="px-6 py-2 rounded-lg border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors"
+                  type="submit"
+                  className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs sm:text-sm shadow-sm transition-all cursor-pointer"
                 >
-                  Kembali
-                </button>
-
-                <button
-                  type="button"
-                  disabled={!formData.persetujuan}
-                  onClick={handleNextStep}
-                  className="px-6 py-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white font-semibold text-xs rounded-lg shadow-md transition-all flex items-center gap-2 cursor-pointer"
-                >
-                  <span>Ajukan Peminjaman</span>
-                  <span className="text-sm">→</span>
+                  <span>Lanjut ke Konfirmasi</span>
+                  <ArrowRight size={16} />
                 </button>
               </div>
-            </div>
-
-            {/* Right Card: Peraturan Peminjaman */}
-            <div className="lg:col-span-4 bg-[#f0f7fe] border border-blue-100/90 rounded-2xl p-6 shadow-sm">
-              <div className="flex items-center gap-2 text-xs font-bold text-slate-800 mb-4">
-                <ShieldCheck size={16} className="text-blue-600" />
-                <span>Peraturan Peminjaman</span>
-              </div>
-
-              <ul className="space-y-3 text-xs text-slate-600 leading-relaxed">
-                <li className="flex items-start gap-2">
-                  <span className="w-1.5 h-1.5 rounded-full bg-slate-400 mt-1.5 shrink-0" />
-                  <span>Gunakan mobil dinas sesuai keperluan kedinasan.</span>
-                </li>
-                <li className="flex items-start gap-2">
-                  <span className="w-1.5 h-1.5 rounded-full bg-slate-400 mt-1.5 shrink-0" />
-                  <span>Jaga kebersihan dan kondisi mobil.</span>
-                </li>
-                <li className="flex items-start gap-2">
-                  <span className="w-1.5 h-1.5 rounded-full bg-slate-400 mt-1.5 shrink-0" />
-                  <span>Pengembalian harus sesuai waktu yang ditentukan.</span>
-                </li>
-                <li className="flex items-start gap-2">
-                  <span className="w-1.5 h-1.5 rounded-full bg-slate-400 mt-1.5 shrink-0" />
-                  <span>Pelanggaran akan dikenakan sanksi sesuai kebijakan perusahaan.</span>
-                </li>
-              </ul>
-            </div>
-
+            </form>
           </div>
         )}
 
-        {/* ========================================================================= */}
-        {/* STEP 3: SELESAI / SUKSES (Exact match with media_1788234782263.png) */}
-        {/* ========================================================================= */}
-        {step === 3 && (
-          <div className="max-w-2xl mx-auto flex flex-col items-center text-center pt-2">
-            
-            {/* Stepper Wizard Bar on Step 3 */}
-            <div className="flex items-center justify-center gap-3 mb-10">
-              {/* Step 1 Completed */}
-              <div className="flex flex-col items-center">
-                <div className="w-6 h-6 rounded-full bg-blue-600 text-white flex items-center justify-center text-xs font-bold shadow-[0_0_10px_rgba(37,99,235,0.3)]">
-                  <Check size={14} strokeWidth={3} />
-                </div>
-                <span className="text-[11px] font-semibold mt-1.5 text-blue-600">
-                  Detail Peminjaman
-                </span>
+        {/* ================= STEP 2: KONFIRMASI ================= */}
+        {step === 2 && (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+            <div className="lg:col-span-8 bg-white rounded-3xl p-5 sm:p-7 border border-slate-200/80 shadow-xs space-y-5">
+              <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+                <h2 className="text-sm font-extrabold text-slate-900">Ringkasan Pengajuan</h2>
+                <button
+                  type="button"
+                  onClick={() => setStep(1)}
+                  className="text-xs font-bold text-blue-600 hover:underline cursor-pointer"
+                >
+                  Ubah Detail
+                </button>
               </div>
 
-              {/* Line 1-2 */}
-              <div className="w-16 sm:w-24 h-0.5 -mt-4 bg-blue-600" />
-
-              {/* Step 2 Completed */}
-              <div className="flex flex-col items-center">
-                <div className="w-6 h-6 rounded-full bg-blue-600 text-white flex items-center justify-center text-xs font-bold shadow-[0_0_10px_rgba(37,99,235,0.3)]">
-                  <Check size={14} strokeWidth={3} />
+              <div className="bg-blue-50/60 border border-blue-100 rounded-2xl p-4 flex items-center gap-4">
+                <div className="relative w-24 h-16 rounded-xl bg-white border border-slate-200/70 shrink-0 overflow-hidden">
+                  <Image
+                    src={bookingType === 'car' ? selectedCar.image : selectedRoom.image}
+                    alt={bookingType === 'car' ? selectedCar.name : selectedRoom.name}
+                    fill
+                    sizes="96px"
+                    unoptimized
+                    className={bookingType === 'car' ? 'object-contain p-1' : 'object-cover'}
+                  />
                 </div>
-                <span className="text-[11px] font-semibold mt-1.5 text-blue-600">
-                  Konfirmasi
-                </span>
+                <div>
+                  <span className="text-[10px] font-bold uppercase text-blue-600">
+                    {bookingType === 'car' ? 'Mobil Dinas' : 'Ruangan Rapat'}
+                  </span>
+                  <h3 className="text-sm sm:text-base font-extrabold text-slate-900">
+                    {bookingType === 'car' ? selectedCar.name : selectedRoom.name}
+                  </h3>
+                  <p className="text-xs text-slate-600 font-medium">
+                    {bookingType === 'car' ? selectedCar.plateNumber : selectedRoom.location}
+                  </p>
+                </div>
               </div>
 
-              {/* Line 2-3 */}
-              <div className="w-16 sm:w-24 h-0.5 -mt-4 bg-blue-600" />
-
-              {/* Step 3 Active */}
-              <div className="flex flex-col items-center">
-                <div className="w-6 h-6 rounded-full bg-blue-600 text-white flex items-center justify-center text-xs font-bold shadow-[0_0_12px_rgba(37,99,235,0.5)]">
-                  3
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
+                <div className="flex items-start gap-2.5">
+                  <User size={15} className="text-blue-600 shrink-0 mt-0.5" />
+                  <div>
+                    <p className="text-[11px] text-slate-400">Peminjam</p>
+                    <p className="font-bold text-slate-800">{formData.namaPeminjam}</p>
+                  </div>
                 </div>
-                <span className="text-[11px] font-semibold mt-1.5 text-blue-600 font-bold">
-                  Selesai
+                <div className="flex items-start gap-2.5">
+                  <Phone size={15} className="text-blue-600 shrink-0 mt-0.5" />
+                  <div>
+                    <p className="text-[11px] text-slate-400">Nomor Telepon</p>
+                    <p className="font-bold text-slate-800">{formData.nomorTelepon}</p>
+                  </div>
+                </div>
+                <div className="flex items-start gap-2.5">
+                  <Building2 size={15} className="text-blue-600 shrink-0 mt-0.5" />
+                  <div>
+                    <p className="text-[11px] text-slate-400">Divisi</p>
+                    <p className="font-bold text-slate-800">{formData.divisi}</p>
+                  </div>
+                </div>
+
+                {bookingType === 'car' ? (
+                  <>
+                    <div className="flex items-start gap-2.5">
+                      <MapPin size={15} className="text-blue-600 shrink-0 mt-0.5" />
+                      <div>
+                        <p className="text-[11px] text-slate-400">Tujuan</p>
+                        <p className="font-bold text-slate-800">{formData.tujuan}</p>
+                      </div>
+                    </div>
+                    <div className="flex items-start gap-2.5 sm:col-span-2">
+                      <FileText size={15} className="text-blue-600 shrink-0 mt-0.5" />
+                      <div>
+                        <p className="text-[11px] text-slate-400">Keperluan & Pengemudi</p>
+                        <p className="font-semibold text-slate-800">{formData.keperluan}</p>
+                        <p className="text-[11px] text-blue-600 font-bold mt-0.5">
+                          Pengemudi: {formData.pengemudi}
+                        </p>
+                      </div>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div className="flex items-start gap-2.5">
+                      <Users size={15} className="text-blue-600 shrink-0 mt-0.5" />
+                      <div>
+                        <p className="text-[11px] text-slate-400">Peserta</p>
+                        <p className="font-bold text-slate-800">{formData.jumlahPeserta} Orang</p>
+                      </div>
+                    </div>
+                    <div className="flex items-start gap-2.5">
+                      <Calendar size={15} className="text-blue-600 shrink-0 mt-0.5" />
+                      <div>
+                        <p className="text-[11px] text-slate-400">Tanggal Rapat</p>
+                        <p className="font-bold text-slate-800">{formData.tanggalRapat}</p>
+                      </div>
+                    </div>
+                    <div className="flex items-start gap-2.5">
+                      <Clock size={15} className="text-blue-600 shrink-0 mt-0.5" />
+                      <div>
+                        <p className="text-[11px] text-slate-400">Waktu & Durasi</p>
+                        <p className="font-bold text-slate-800">
+                          {formData.jamMulai} - {formData.jamSelesai} ({roomDuration})
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex items-start gap-2.5 sm:col-span-2">
+                      <FileText size={15} className="text-blue-600 shrink-0 mt-0.5" />
+                      <div>
+                        <p className="text-[11px] text-slate-400">Agenda Rapat</p>
+                        <p className="font-bold text-slate-800">{formData.agendaRapat}</p>
+                        {formData.catatanRapat && (
+                          <p className="text-[11px] text-slate-500 mt-0.5">Catatan: {formData.catatanRapat}</p>
+                        )}
+                      </div>
+                    </div>
+                  </>
+                )}
+              </div>
+
+              <label className="flex items-start gap-2.5 pt-4 border-t border-slate-100 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={formData.persetujuan}
+                  onChange={(e) => setFormData({ ...formData, persetujuan: e.target.checked })}
+                  className="w-4 h-4 mt-0.5 rounded text-blue-600 cursor-pointer"
+                />
+                <span className="text-xs text-slate-600 leading-relaxed">
+                  Saya menyatakan data di atas benar dan bersedia menjaga kebersihan serta mematuhi tata tertib fasilitas perusahaan.
                 </span>
+              </label>
+
+              <div className="flex flex-col-reverse sm:flex-row items-center justify-between gap-3 pt-3">
+                <button
+                  type="button"
+                  onClick={() => setStep(1)}
+                  className="w-full sm:w-auto px-5 py-2.5 rounded-xl border border-slate-300 text-xs font-bold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                >
+                  Kembali
+                </button>
+                <button
+                  type="button"
+                  disabled={!formData.persetujuan || isSubmitting}
+                  onClick={handleFinalSubmit}
+                  className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white font-bold text-xs sm:text-sm shadow-sm transition-all cursor-pointer"
+                >
+                  {isSubmitting ? (
+                    <>
+                      <Loader2 size={16} className="animate-spin" />
+                      <span>Mengirim...</span>
+                    </>
+                  ) : (
+                    <>
+                      <span>Kirim Pengajuan</span>
+                      <ArrowRight size={15} />
+                    </>
+                  )}
+                </button>
               </div>
             </div>
 
-            {/* Green Success Check Icon */}
-            <div className="w-16 h-16 rounded-full bg-emerald-100/90 text-emerald-600 flex items-center justify-center shadow-sm mb-5">
-              <div className="w-10 h-10 rounded-full bg-emerald-500 text-white flex items-center justify-center">
+            <div className="lg:col-span-4 bg-white rounded-3xl p-5 border border-blue-100 shadow-xs space-y-3">
+              <div className="flex items-center gap-2 text-xs font-extrabold text-slate-800">
+                <ShieldCheck size={17} className="text-blue-600" />
+                <span>Tata Tertib Peminjaman</span>
+              </div>
+              <ul className="space-y-2.5 text-xs text-slate-600 leading-relaxed list-disc pl-4">
+                <li>Gunakan fasilitas sesuai keperluan kedinasan yang diajukan.</li>
+                <li>Jaga kebersihan, kerapian, dan kondisi peralatan/kendaraan.</li>
+                <li>Selesaikan peminjaman tepat waktu agar divisi lain dapat menggunakannya.</li>
+              </ul>
+            </div>
+          </div>
+        )}
+
+        {/* ================= STEP 3: SELESAI ================= */}
+        {step === 3 && (
+          <div className="max-w-lg mx-auto bg-white rounded-3xl p-6 sm:p-8 border border-slate-200/80 shadow-sm text-center space-y-5 mt-4">
+            <div className="w-16 h-16 rounded-full bg-emerald-100 text-emerald-600 flex items-center justify-center mx-auto">
+              <div className="w-11 h-11 rounded-full bg-emerald-500 text-white flex items-center justify-center">
                 <Check size={24} strokeWidth={3} />
               </div>
             </div>
 
-            {/* Headings */}
-            <h2 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight mb-2">
-              Pengajuan peminjaman mobil dinas berhasil!
-            </h2>
-            <p className="text-xs sm:text-sm text-slate-500 max-w-md mx-auto mb-8">
-              Permintaan Anda telah diajukan dan sedang menunggu persetujuan atasan.
-            </p>
+            <div className="space-y-1.5">
+              <h2 className="text-xl font-extrabold text-slate-900">
+                Pengajuan Berhasil Dikirim!
+              </h2>
+              <p className="text-xs text-slate-500">
+                Permintaan {bookingType === 'car' ? 'mobil dinas' : 'ruangan rapat'} Anda sedang menunggu persetujuan Admin.
+              </p>
+            </div>
 
-            {/* Horizontal 3-Column Summary Card (Matching screenshot) */}
-            <div className="w-full bg-white rounded-2xl p-6 sm:p-7 shadow-sm border border-slate-200/80 mb-6">
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-6 sm:divide-x sm:divide-slate-100 text-center">
-                {/* Col 1: No. Reservasi */}
-                <div className="flex flex-col items-center justify-center">
-                  <span className="text-[11px] text-slate-400 font-medium mb-1">
-                    No. Reservasi
-                  </span>
-                  <span className="text-sm sm:text-base font-bold text-slate-900 font-mono">
-                    {ticketId}
-                  </span>
-                </div>
-
-                {/* Col 2: Tanggal Pengajuan */}
-                <div className="flex flex-col items-center justify-center sm:px-4">
-                  <span className="text-[11px] text-slate-400 font-medium mb-1">
-                    Tanggal Pengajuan
-                  </span>
-                  <span className="text-xs sm:text-sm font-bold text-slate-800">
-                    {submissionTime || '19 Mei 2024 10:30 WIB'}
-                  </span>
-                </div>
-
-                {/* Col 3: Status */}
-                <div className="flex flex-col items-center justify-center sm:pl-4">
-                  <span className="text-[11px] text-slate-400 font-medium mb-1">
-                    Status
-                  </span>
-                  <span className="inline-block bg-amber-50 text-amber-600 px-3 py-1 rounded-md text-xs font-semibold border border-amber-200/60">
-                    Menunggu Persetujuan
-                  </span>
-                </div>
+            <div className="bg-slate-50 rounded-2xl p-4 border border-slate-200/70 space-y-2 text-xs">
+              <div className="flex justify-between">
+                <span className="text-slate-500">No. Reservasi</span>
+                <span className="font-mono font-extrabold text-blue-700">{ticketId}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-500">Fasilitas</span>
+                <span className="font-bold text-slate-800">
+                  {bookingType === 'car' ? `${selectedCar.name} (${selectedCar.plateNumber})` : selectedRoom.name}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-500">Waktu Pengajuan</span>
+                <span className="font-semibold text-slate-700">{submissionTime}</span>
+              </div>
+              <div className="flex justify-between items-center">
+                <span className="text-slate-500">Status</span>
+                <span className="bg-amber-50 text-amber-700 border border-amber-200 px-2.5 py-0.5 rounded-full text-[11px] font-bold">
+                  Menunggu Persetujuan
+                </span>
               </div>
             </div>
 
-            {/* Notification hint */}
-            <p className="text-xs text-slate-400 mb-8">
-              Anda akan mendapatkan notifikasi setelah permintaan disetujui atau ditolak.
-            </p>
-
-            {/* Action Buttons */}
-            <div className="flex flex-wrap items-center justify-center gap-4 w-full">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
               <Link
                 href="/dashboard"
-                className="px-6 py-2.5 rounded-lg border border-slate-300 text-xs font-semibold text-slate-700 bg-white hover:bg-slate-50 transition-colors"
+                className="py-3 px-4 rounded-xl border border-slate-300 text-xs font-bold text-slate-700 hover:bg-slate-50 text-center"
               >
-                Kembali ke Dashboard
+                Kembali ke Beranda
               </Link>
-
               <Link
                 href="/riwayat"
-                className="px-6 py-2.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold shadow-md transition-all flex items-center gap-2 cursor-pointer"
+                className="py-3 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold text-center shadow-sm"
               >
-                <span>Lihat Riwayat Peminjaman</span>
+                Lihat Riwayat
               </Link>
             </div>
-
           </div>
         )}
-
       </div>
 
-      {/* Floating Dock at the bottom — hidden while filling form (step 1 & 2) */}
-      {step === 3 && (
-        <div className="fixed bottom-3 left-0 right-0 z-50 flex justify-center pointer-events-auto">
-          <Dock
-            items={dockItems}
-            panelHeight={68}
-            baseItemSize={50}
-            magnification={70}
-            distance={200}
-          />
-        </div>
-      )}
-
+      {step === 3 && <BottomNav items={navItems} />}
     </div>
   );
 }
 
 export default function PeminjamanPage() {
   return (
-    <Suspense fallback={<div className="min-h-screen bg-[#eaf4fd] flex items-center justify-center text-xs font-semibold text-slate-600">Memuat halaman peminjaman...</div>}>
+    <Suspense
+      fallback={
+        <div className="min-h-screen bg-[#eaf4fd] flex items-center justify-center text-xs font-semibold text-slate-600">
+          Memuat halaman peminjaman...
+        </div>
+      }
+    >
       <PeminjamanContent />
     </Suspense>
   );

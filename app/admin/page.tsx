@@ -1,995 +1,995 @@
 'use client';
 
-import React, { useState, useEffect, useMemo } from 'react';
-import Image from 'next/image';
-import Link from 'next/link';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
-import Dock, { DockItemData } from '../components/Dock';
-import { VscCheck, VscArchive, VscAccount, VscSettingsGear, VscHome } from 'react-icons/vsc';
 import {
   CheckCircle2,
   XCircle,
   Clock,
   Car,
-  User,
-  Users,
+  DoorOpen,
   Search,
-  Filter,
-  ShieldCheck,
-  Building2,
-  Phone,
-  MapPin,
   FileText,
-  Calendar,
   AlertCircle,
   Check,
   X,
-  ChevronRight,
-  Sliders,
-  Settings,
-  Bell,
-  ArrowUpRight,
   LogOut,
   FileSpreadsheet,
-  Download,
-  Trash2
+  Trash2,
+  Users,
+  ClipboardCheck,
+  Archive,
+  SlidersHorizontal,
+  ChevronDown,
 } from 'lucide-react';
 import { getSession, clearSession } from '../lib/auth';
-import { exportToExcel, exportToPDF } from '../lib/exportUtils';
+import { exportToExcel, exportToPDF, ExportItem } from '../lib/exportUtils';
+import BottomNav, { BottomNavItem } from '../components/BottomNav';
+
+interface ApiCarBooking {
+  id: string;
+  user_id?: string | null;
+  borrower_name: string;
+  nip?: string;
+  division?: string;
+  phone?: string;
+  car_name: string;
+  plate_number: string;
+  start_date: string;
+  start_time?: string;
+  end_date?: string;
+  end_time?: string;
+  duration?: string;
+  destination: string;
+  purpose?: string;
+  driver_option?: string;
+  status: 'Menunggu' | 'Disetujui' | 'Selesai' | 'Ditolak';
+  request_date?: string;
+  notes?: string;
+}
+
+interface ApiRoomBooking {
+  id: string;
+  user_id?: string | null;
+  borrower_name: string;
+  nip?: string;
+  division?: string;
+  phone?: string;
+  room_name: string;
+  location?: string;
+  start_date: string;
+  start_time: string;
+  end_date?: string;
+  end_time: string;
+  duration?: string;
+  participants?: number;
+  agenda: string;
+  notes?: string;
+  status: 'Menunggu' | 'Disetujui' | 'Selesai' | 'Ditolak';
+  request_date?: string;
+}
+
+interface ApiUser {
+  id: string;
+  username: string;
+  name: string;
+  nip?: string;
+  division?: string;
+  phone?: string;
+  role: string;
+  status?: string;
+}
 
 export interface AdminReservation {
   id: string;
-  userId?: string;
+  category: 'Mobil Dinas' | 'Ruangan Rapat';
+  userId?: string | null;
   borrowerName: string;
   nip: string;
   division: string;
   phone: string;
-  carName: string;
-  plateNumber: string;
+  facilityName: string;
+  facilityMeta: string;
   startDate: string;
   startTime: string;
   endDate: string;
   endTime: string;
   duration: string;
-  destination: string;
-  purpose: string;
-  driverOption: string;
+  destinationOrAgenda: string;
+  purposeOrNotes: string;
+  driverOrParticipants: string;
   status: 'Menunggu' | 'Disetujui' | 'Selesai' | 'Ditolak';
   requestDate: string;
-  notes?: string;
+  requestTimestamp: number;
 }
-
-const INITIAL_RESERVATIONS: AdminReservation[] = [];
 
 export default function AdminPage() {
   const router = useRouter();
-  
-  // Active Admin View based on Dock items: 'persetujuan' | 'archive' | 'user' | 'pengaturan'
-  const [adminTab, setAdminTab] = useState<'persetujuan' | 'archive' | 'user' | 'pengaturan'>('persetujuan');
+  const [isAuthorized, setIsAuthorized] = useState(false);
+  const [adminTab, setAdminTab] = useState<'persetujuan' | 'archive' | 'user'>('persetujuan');
+  const [categoryFilter, setCategoryFilter] = useState<'Semua' | 'Mobil Dinas' | 'Ruangan Rapat'>('Semua');
+  const [archiveStatusFilter, setArchiveStatusFilter] = useState<'Semua' | 'Menunggu' | 'Disetujui' | 'Selesai' | 'Ditolak'>('Semua');
+  const [searchQuery, setSearchQuery] = useState('');
 
   const [reservations, setReservations] = useState<AdminReservation[]>([]);
-  const [users, setUsers] = useState<any[]>([]);
+  const [users, setUsers] = useState<ApiUser[]>([]);
   const [selectedDetail, setSelectedDetail] = useState<AdminReservation | null>(null);
-
-  // Stats message / notification toast state
   const [alertMessage, setAlertMessage] = useState<{ type: 'success' | 'danger'; text: string } | null>(null);
 
-  // Search and status filter state for archive tab
-  const [searchQuery, setSearchQuery] = useState('');
-  const [archiveStatusFilter, setArchiveStatusFilter] = useState<'Semua' | 'Menunggu' | 'Disetujui' | 'Selesai' | 'Ditolak'>('Semua');
+  const showAlert = (type: 'success' | 'danger', text: string) => {
+    setAlertMessage({ type, text });
+    setTimeout(() => setAlertMessage(null), 4000);
+  };
 
-  // Load real-time reservations and registered users from Supabase API
-  useEffect(() => {
-    async function fetchReservations() {
-      try {
-        const res = await fetch('/api/peminjaman');
-        const json = await res.json();
-        if (json.peminjaman && Array.isArray(json.peminjaman)) {
-          const mapped: AdminReservation[] = json.peminjaman.map((p: any) => ({
+  const fetchAllData = useCallback(async () => {
+    try {
+      const [carRes, roomRes, userRes] = await Promise.all([
+        fetch('/api/peminjaman'),
+        fetch('/api/room-bookings'),
+        fetch('/api/users'),
+      ]);
+      const [carJson, roomJson, userJson] = await Promise.all([
+        carRes.json(),
+        roomRes.json(),
+        userRes.json(),
+      ]);
+
+      const merged: AdminReservation[] = [];
+
+      if (Array.isArray(carJson.peminjaman)) {
+        for (const p of carJson.peminjaman as ApiCarBooking[]) {
+          merged.push({
             id: p.id,
+            category: 'Mobil Dinas',
             userId: p.user_id,
             borrowerName: p.borrower_name,
             nip: p.nip || '-',
             division: p.division || '-',
             phone: p.phone || '-',
-            carName: p.car_name,
-            plateNumber: p.plate_number,
+            facilityName: p.car_name,
+            facilityMeta: p.plate_number,
             startDate: p.start_date,
-            startTime: p.start_time,
-            endDate: p.end_date,
-            endTime: p.end_time,
+            startTime: p.start_time || '-',
+            endDate: p.end_date || '-',
+            endTime: p.end_time || '-',
             duration: p.duration || '-',
-            destination: p.destination,
-            purpose: p.purpose || '-',
-            driverOption: p.driver_option || 'Saya Sendiri',
+            destinationOrAgenda: p.destination,
+            purposeOrNotes: p.purpose || '-',
+            driverOrParticipants: p.driver_option || 'Saya Sendiri',
             status: p.status,
             requestDate: p.request_date ? new Date(p.request_date).toLocaleString('id-ID') : 'Terbaru',
-            notes: p.notes
-          }));
-          setReservations(mapped);
+            requestTimestamp: p.request_date ? new Date(p.request_date).getTime() : 0,
+          });
         }
-      } catch (e) {
-        console.error('Failed to load reservations:', e);
       }
-    }
 
-    async function fetchUsers() {
-      try {
-        const res = await fetch('/api/users');
-        const json = await res.json();
-        if (json.users && Array.isArray(json.users)) {
-          setUsers(json.users);
+      if (Array.isArray(roomJson.bookings)) {
+        for (const b of roomJson.bookings as ApiRoomBooking[]) {
+          merged.push({
+            id: b.id,
+            category: 'Ruangan Rapat',
+            userId: b.user_id,
+            borrowerName: b.borrower_name,
+            nip: b.nip || '-',
+            division: b.division || '-',
+            phone: b.phone || '-',
+            facilityName: b.room_name,
+            facilityMeta: b.location || 'Ruang Rapat',
+            startDate: b.start_date,
+            startTime: b.start_time,
+            endDate: b.end_date || b.start_date,
+            endTime: b.end_time,
+            duration: b.duration || '-',
+            destinationOrAgenda: b.agenda,
+            purposeOrNotes: b.notes || '-',
+            driverOrParticipants: `${b.participants || 1} Peserta`,
+            status: b.status,
+            requestDate: b.request_date ? new Date(b.request_date).toLocaleString('id-ID') : 'Terbaru',
+            requestTimestamp: b.request_date ? new Date(b.request_date).getTime() : 0,
+          });
         }
-      } catch (e) {
-        console.error('Failed to load users:', e);
       }
-    }
 
-    fetchReservations();
-    fetchUsers();
+      merged.sort((a, b) => b.requestTimestamp - a.requestTimestamp);
+      setReservations(merged);
+
+      if (Array.isArray(userJson.users)) {
+        setUsers(userJson.users as ApiUser[]);
+      }
+    } catch (e) {
+      console.error('Failed to load admin data:', e);
+    }
   }, []);
 
-  // Auth guard: redirect if not logged in or not Admin/Superadmin
   useEffect(() => {
     const session = getSession();
     if (!session || (session.role !== 'Admin' && session.role !== 'Superadmin')) {
       router.replace('/login');
+      return;
     }
-  }, [router]);
+
+    const timer = setTimeout(() => {
+      setIsAuthorized(true);
+      void fetchAllData();
+    }, 0);
+
+    return () => clearTimeout(timer);
+  }, [router, fetchAllData]);
 
   const handleLogout = () => {
     clearSession();
     router.replace('/login');
   };
 
-  const handleApprove = async (id: string) => {
+  const updateReservationStatus = async (
+    item: AdminReservation,
+    nextStatus: 'Disetujui' | 'Ditolak' | 'Selesai'
+  ) => {
+    const endpoint =
+      item.category === 'Mobil Dinas'
+        ? `/api/peminjaman/${item.id}`
+        : `/api/room-bookings/${item.id}`;
+
     try {
-      await fetch(`/api/peminjaman/${id}`, {
+      const res = await fetch(endpoint, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ status: 'Disetujui' })
+        body: JSON.stringify({ status: nextStatus }),
       });
-      setReservations(prev =>
-        prev.map(r => (r.id === id ? { ...r, status: 'Disetujui' } : r))
-      );
-      if (selectedDetail && selectedDetail.id === id) {
-        setSelectedDetail({ ...selectedDetail, status: 'Disetujui' });
+
+      if (!res.ok) {
+        showAlert('danger', `Gagal memperbarui status ${item.id}.`);
+        return;
       }
-      setAlertMessage({
-        type: 'success',
-        text: `Permintaan ${id} telah berhasil DISETUJUI.`
-      });
-      setTimeout(() => setAlertMessage(null), 4000);
-    } catch (e) {
-      console.error(e);
+
+      setReservations((prev) =>
+        prev.map((r) =>
+          r.id === item.id && r.category === item.category ? { ...r, status: nextStatus } : r
+        )
+      );
+      if (selectedDetail && selectedDetail.id === item.id && selectedDetail.category === item.category) {
+        setSelectedDetail({ ...selectedDetail, status: nextStatus });
+      }
+
+      if (nextStatus === 'Disetujui') {
+        showAlert('success', `Pengajuan ${item.id} (${item.facilityName}) DISETUJUI.`);
+      } else if (nextStatus === 'Ditolak') {
+        showAlert('danger', `Pengajuan ${item.id} (${item.facilityName}) DITOLAK.`);
+      } else {
+        showAlert('success', `Peminjaman ${item.facilityName} (${item.id}) telah SELESAI.`);
+      }
+    } catch {
+      showAlert('danger', 'Terjadi kesalahan jaringan saat memperbarui status.');
     }
   };
 
-  const handleReject = async (id: string) => {
-    try {
-      await fetch(`/api/peminjaman/${id}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ status: 'Ditolak' })
-      });
-      setReservations(prev =>
-        prev.map(r => (r.id === id ? { ...r, status: 'Ditolak' } : r))
-      );
-      if (selectedDetail && selectedDetail.id === id) {
-        setSelectedDetail({ ...selectedDetail, status: 'Ditolak' });
-      }
-      setAlertMessage({
-        type: 'danger',
-        text: `Permintaan ${id} telah DITOLAK.`
-      });
-      setTimeout(() => setAlertMessage(null), 4000);
-    } catch (e) {
-      console.error(e);
-    }
-  };
+  const handleDeleteReservation = async (item: AdminReservation) => {
+    if (!confirm(`Hapus data reservasi ${item.id} (${item.facilityName})?`)) return;
+    const endpoint =
+      item.category === 'Mobil Dinas'
+        ? `/api/peminjaman/${item.id}`
+        : `/api/room-bookings/${item.id}`;
 
-  const handleFinishByAdmin = async (id: string, carName: string) => {
     try {
-      await fetch(`/api/peminjaman/${id}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ status: 'Selesai' })
-      });
-      setReservations(prev =>
-        prev.map(r => (r.id === id ? { ...r, status: 'Selesai' } : r))
-      );
-      if (selectedDetail && selectedDetail.id === id) {
-        setSelectedDetail({ ...selectedDetail, status: 'Selesai' });
+      const res = await fetch(endpoint, { method: 'DELETE' });
+      if (!res.ok) {
+        showAlert('danger', 'Gagal menghapus data reservasi.');
+        return;
       }
-      setAlertMessage({
-        type: 'success',
-        text: `Peminjaman mobil ${carName} (${id}) berhasil diselesaikan oleh Admin!`
-      });
-      setTimeout(() => setAlertMessage(null), 4000);
-    } catch (e) {
-      console.error(e);
+      setReservations((prev) =>
+        prev.filter((r) => !(r.id === item.id && r.category === item.category))
+      );
+      if (selectedDetail && selectedDetail.id === item.id) setSelectedDetail(null);
+      showAlert('success', `Data reservasi ${item.id} berhasil dihapus.`);
+    } catch {
+      showAlert('danger', 'Terjadi kesalahan saat menghapus data.');
     }
   };
 
   const handleClearHistory = async () => {
     if (reservations.length === 0) {
-      alert('Tidak ada data riwayat peminjaman untuk dihapus.');
+      alert('Tidak ada data riwayat untuk dihapus.');
       return;
     }
-
-    const confirmed = confirm(
-      '⚠️ PERINGATAN: Apakah Anda yakin ingin MENGHAPUS SEMUA riwayat peminjaman mobil?\n\nSemua data riwayat akan dibersihkan dan status kendaraan akan dikembalikan ke Tersedia. Tindakan ini tidak dapat dibatalkan.'
-    );
-
-    if (!confirmed) return;
-
+    if (
+      !confirm(
+        'Hapus SEMUA riwayat peminjaman mobil & ruangan rapat? Tindakan ini tidak dapat dibatalkan.'
+      )
+    ) {
+      return;
+    }
     try {
-      const res = await fetch('/api/peminjaman', { method: 'DELETE' });
-      const json = await res.json();
-
-      if (!res.ok || json.error) {
-        setAlertMessage({
-          type: 'danger',
-          text: `Gagal menghapus riwayat: ${json.error || 'Terjadi kesalahan'}`
-        });
-        setTimeout(() => setAlertMessage(null), 4000);
+      const [r1, r2] = await Promise.all([
+        fetch('/api/peminjaman', { method: 'DELETE' }),
+        fetch('/api/room-bookings', { method: 'DELETE' }),
+      ]);
+      if (!r1.ok || !r2.ok) {
+        showAlert('danger', 'Sebagian data gagal dihapus.');
         return;
       }
-
       setReservations([]);
-      if (selectedDetail) setSelectedDetail(null);
-
-      setAlertMessage({
-        type: 'success',
-        text: 'Seluruh isi riwayat peminjaman berhasil dihapus dan dibersihkan!'
-      });
-      setTimeout(() => setAlertMessage(null), 4000);
-    } catch (err) {
-      console.error(err);
-      setAlertMessage({
-        type: 'danger',
-        text: 'Terjadi kesalahan saat menghapus riwayat peminjaman.'
-      });
-      setTimeout(() => setAlertMessage(null), 4000);
+      setSelectedDetail(null);
+      showAlert('success', 'Seluruh riwayat peminjaman berhasil dibersihkan.');
+    } catch {
+      showAlert('danger', 'Terjadi kesalahan saat menghapus riwayat.');
     }
   };
 
-  const handleDeleteReservation = async (id: string) => {
-    const confirmed = confirm(`Apakah Anda yakin ingin menghapus data reservasi ${id}?`);
-    if (!confirmed) return;
-
-    try {
-      const res = await fetch(`/api/peminjaman/${id}`, { method: 'DELETE' });
-      const json = await res.json();
-
-      if (!res.ok || json.error) {
-        setAlertMessage({
-          type: 'danger',
-          text: `Gagal menghapus data: ${json.error || 'Terjadi kesalahan'}`
-        });
-        setTimeout(() => setAlertMessage(null), 4000);
-        return;
-      }
-
-      setReservations(prev => prev.filter(r => r.id !== id));
-      if (selectedDetail && selectedDetail.id === id) {
-        setSelectedDetail(null);
-      }
-
-      setAlertMessage({
-        type: 'success',
-        text: `Data riwayat peminjaman ${id} berhasil dihapus.`
-      });
-      setTimeout(() => setAlertMessage(null), 4000);
-    } catch (err) {
-      console.error(err);
-    }
-  };
-
-  // Stats calculation
   const stats = useMemo(() => {
-    const total = reservations.length;
-    const pending = reservations.filter(r => r.status === 'Menunggu').length;
-    const approved = reservations.filter(r => r.status === 'Disetujui').length;
-    const completed = reservations.filter(r => r.status === 'Selesai').length;
-    const rejected = reservations.filter(r => r.status === 'Ditolak').length;
-    return { total, pending, approved, completed, rejected };
+    const pending = reservations.filter((r) => r.status === 'Menunggu').length;
+    const approved = reservations.filter((r) => r.status === 'Disetujui').length;
+    const completed = reservations.filter((r) => r.status === 'Selesai').length;
+    const rejected = reservations.filter((r) => r.status === 'Ditolak').length;
+    return { pending, approved, completed, rejected };
   }, [reservations]);
 
-  // Approval list for Persetujuan tab (Menunggu & Disetujui)
-  const approvalList = useMemo(() => {
-    return reservations.filter(r => r.status === 'Menunggu' || r.status === 'Disetujui');
-  }, [reservations]);
+  const approvalList = useMemo(
+    () =>
+      reservations.filter((r) => {
+        const matchCat = categoryFilter === 'Semua' || r.category === categoryFilter;
+        return matchCat && (r.status === 'Menunggu' || r.status === 'Disetujui');
+      }),
+    [reservations, categoryFilter]
+  );
 
-  // Archive list with filters
   const archiveList = useMemo(() => {
-    return reservations.filter(r => {
-      const matchFilter = archiveStatusFilter === 'Semua' || r.status === archiveStatusFilter;
+    const q = searchQuery.toLowerCase();
+    return reservations.filter((r) => {
+      const matchCat = categoryFilter === 'Semua' || r.category === categoryFilter;
+      const matchStatus = archiveStatusFilter === 'Semua' || r.status === archiveStatusFilter;
       const matchSearch =
-        r.id.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        r.borrowerName.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        r.carName.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        r.plateNumber.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        r.destination.toLowerCase().includes(searchQuery.toLowerCase());
-      return matchFilter && matchSearch;
+        !q ||
+        r.id.toLowerCase().includes(q) ||
+        r.borrowerName.toLowerCase().includes(q) ||
+        r.facilityName.toLowerCase().includes(q) ||
+        r.facilityMeta.toLowerCase().includes(q) ||
+        r.destinationOrAgenda.toLowerCase().includes(q);
+      return matchCat && matchStatus && matchSearch;
     });
-  }, [reservations, archiveStatusFilter, searchQuery]);
+  }, [reservations, categoryFilter, archiveStatusFilter, searchQuery]);
 
-  // Admin Dock Items requested: Persetujuan (Centang), Archive, User, Pengaturan
-  const adminDockItems: DockItemData[] = [
+  const toExportItems = (list: AdminReservation[]): ExportItem[] =>
+    list.map((r) => ({
+      id: r.id,
+      category: r.category,
+      borrowerName: r.borrowerName,
+      nip: r.nip,
+      division: r.division,
+      phone: r.phone,
+      carName: r.facilityName,
+      plateNumber: r.facilityMeta,
+      startDate: r.startDate,
+      startTime: r.startTime,
+      endDate: r.endDate,
+      endTime: r.endTime,
+      duration: r.duration,
+      destination: r.destinationOrAgenda,
+      purpose: r.purposeOrNotes,
+      driverOption: r.driverOrParticipants,
+      status: r.status,
+      requestDate: r.requestDate,
+    }));
+
+  const navItems: BottomNavItem[] = [
     {
-      icon: (
-        <VscCheck
-          size={24}
-          className={adminTab === 'persetujuan' ? 'text-blue-600 font-bold' : 'text-slate-800'}
-        />
-      ),
-      label: `Persetujuan (${stats.pending})`,
+      id: 'persetujuan',
+      label: 'Persetujuan',
+      icon: <ClipboardCheck size={19} />,
+      active: adminTab === 'persetujuan',
+      badge: stats.pending,
       onClick: () => {
         setAdminTab('persetujuan');
         window.scrollTo({ top: 0, behavior: 'smooth' });
-      }
+      },
     },
     {
-      icon: (
-        <VscArchive
-          size={22}
-          className={adminTab === 'archive' ? 'text-blue-600 font-bold' : 'text-slate-800'}
-        />
-      ),
-      label: 'Archive',
+      id: 'archive',
+      label: 'Arsip',
+      icon: <Archive size={19} />,
+      active: adminTab === 'archive',
       onClick: () => {
         setAdminTab('archive');
         window.scrollTo({ top: 0, behavior: 'smooth' });
-      }
+      },
     },
     {
-      icon: (
-        <VscAccount
-          size={22}
-          className={adminTab === 'user' ? 'text-blue-600 font-bold' : 'text-slate-800'}
-        />
-      ),
-      label: 'User',
+      id: 'user',
+      label: 'Pegawai',
+      icon: <Users size={19} />,
+      active: adminTab === 'user',
       onClick: () => {
         setAdminTab('user');
         window.scrollTo({ top: 0, behavior: 'smooth' });
-      }
+      },
     },
     {
-      icon: (
-        <LogOut
-          size={22}
-          className="text-red-600 hover:text-red-700"
-        />
-      ),
+      id: 'logout',
       label: 'Keluar',
-      onClick: handleLogout
-    }
+      icon: <LogOut size={19} />,
+      danger: true,
+      onClick: handleLogout,
+    },
   ];
 
-  return (
-    <div className="min-h-screen w-full bg-[#eaf4fd] text-slate-900 font-sans pb-36 pt-6 px-4 sm:px-6 lg:px-12 relative overflow-x-hidden">
-      
-      {/* Top Navbar */}
-      <div className="max-w-6xl mx-auto flex items-center justify-between pb-6 border-b border-slate-200/80 mb-6">
-        <div className="flex items-center gap-3">
-         
-          <div>
-            <div className="flex items-center gap-2">
-              <span className="text-base font-extrabold text-slate-900 tracking-tight">
-                ADMIN
-              </span>
-            </div>
-            <p className="text-[11px] text-slate-500">
-              Sistem Persetujuan & Manajemen Mobil Dinas
-            </p>
-          </div>
-        </div>
-
-        {/* Action buttons */}
-        <button
-          type="button"
-          onClick={handleLogout}
-          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-bold shadow-md shadow-red-600/20 transition-all cursor-pointer"
-        >
-          <LogOut size={15} />
-          <span>Keluar</span>
-        </button>
+  if (!isAuthorized) {
+    return (
+      <div className="min-h-screen bg-[#eaf4fd] flex items-center justify-center text-xs font-semibold text-slate-500">
+        Memeriksa akses Admin...
       </div>
+    );
+  }
 
-      {/* Alert Notification Toast */}
-      {alertMessage && (
-        <div className="max-w-6xl mx-auto mb-6">
+  return (
+    <div className="min-h-screen bg-[#eaf4fd] text-slate-900 font-sans pb-28 pt-5 px-4 sm:px-6 lg:px-10">
+      <div className="max-w-6xl mx-auto space-y-5">
+        {/* Top Bar */}
+        <header className="flex items-center justify-between gap-3 bg-white rounded-2xl p-4 sm:p-5 border border-slate-200/80 shadow-2xs">
+          <div>
+            <p className="text-[11px] font-bold text-blue-600 uppercase tracking-wider">Admin Panel</p>
+            <h1 className="text-lg sm:text-xl font-extrabold text-slate-900">
+              Persetujuan Mobil & Ruang Rapat
+            </h1>
+          </div>
+          <button
+            type="button"
+            onClick={handleLogout}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-red-50 hover:bg-red-100 text-red-600 border border-red-200 text-xs font-bold cursor-pointer"
+          >
+            <LogOut size={15} />
+            <span className="hidden sm:inline">Keluar</span>
+          </button>
+        </header>
+
+        {/* Alert Toast */}
+        {alertMessage && (
           <div
-            className={`p-4 rounded-xl flex items-center gap-3 shadow-md text-xs font-semibold ${
+            className={`p-3.5 rounded-2xl flex items-center gap-2.5 text-xs font-bold border shadow-xs ${
               alertMessage.type === 'success'
-                ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
-                : 'bg-red-50 text-red-800 border border-red-200'
+                ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                : 'bg-red-50 text-red-800 border-red-200'
             }`}
           >
             {alertMessage.type === 'success' ? (
-              <CheckCircle2 size={18} className="text-emerald-600 shrink-0" />
+              <CheckCircle2 size={17} className="text-emerald-600 shrink-0" />
             ) : (
-              <AlertCircle size={18} className="text-red-600 shrink-0" />
+              <AlertCircle size={17} className="text-red-600 shrink-0" />
             )}
             <span>{alertMessage.text}</span>
           </div>
-        </div>
-      )}
+        )}
 
-      {/* Main Container */}
-      <div className="max-w-6xl mx-auto space-y-6">
-
-        {/* ========================================================================= */}
-        {/* STATS OVERVIEW CARDS */}
-        {/* ========================================================================= */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-          <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-xs flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center font-bold shrink-0">
-              <Clock size={20} />
+        {/* Stats Cards (2x2 on mobile, 4-col on desktop) */}
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+          <div className="bg-white p-3.5 sm:p-4 rounded-2xl border border-slate-200/80 shadow-2xs flex items-center gap-3">
+            <div className="w-9 h-9 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center shrink-0">
+              <Clock size={18} />
             </div>
             <div>
-              <p className="text-[11px] text-slate-400 font-medium">Menunggu Persetujuan</p>
-              <p className="text-lg font-extrabold text-slate-900">{stats.pending} Pengajuan</p>
+              <p className="text-[11px] text-slate-400 font-medium">Menunggu</p>
+              <p className="text-lg font-extrabold text-slate-900">{stats.pending}</p>
             </div>
           </div>
-
-          <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-xs flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center font-bold shrink-0">
-              <CheckCircle2 size={20} />
+          <div className="bg-white p-3.5 sm:p-4 rounded-2xl border border-slate-200/80 shadow-2xs flex items-center gap-3">
+            <div className="w-9 h-9 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0">
+              <CheckCircle2 size={18} />
             </div>
             <div>
-              <p className="text-[11px] text-slate-400 font-medium">Telah Disetujui</p>
-              <p className="text-lg font-extrabold text-slate-900">{stats.approved} Pengajuan</p>
+              <p className="text-[11px] text-slate-400 font-medium">Disetujui</p>
+              <p className="text-lg font-extrabold text-slate-900">{stats.approved}</p>
             </div>
           </div>
-
-          <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-xs flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center font-bold shrink-0">
-              <Car size={20} />
+          <div className="bg-white p-3.5 sm:p-4 rounded-2xl border border-slate-200/80 shadow-2xs flex items-center gap-3">
+            <div className="w-9 h-9 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center shrink-0">
+              <Car size={18} />
             </div>
             <div>
-              <p className="text-[11px] text-slate-400 font-medium">Selesai Berjalan</p>
-              <p className="text-lg font-extrabold text-slate-900">{stats.completed} Pengajuan</p>
+              <p className="text-[11px] text-slate-400 font-medium">Selesai</p>
+              <p className="text-lg font-extrabold text-slate-900">{stats.completed}</p>
             </div>
           </div>
-
-          <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-xs flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-red-50 text-red-600 flex items-center justify-center font-bold shrink-0">
-              <XCircle size={20} />
+          <div className="bg-white p-3.5 sm:p-4 rounded-2xl border border-slate-200/80 shadow-2xs flex items-center gap-3">
+            <div className="w-9 h-9 rounded-xl bg-red-50 text-red-600 flex items-center justify-center shrink-0">
+              <XCircle size={18} />
             </div>
             <div>
-              <p className="text-[11px] text-slate-400 font-medium">Permintaan Ditolak</p>
-              <p className="text-lg font-extrabold text-slate-900">{stats.rejected} Pengajuan</p>
+              <p className="text-[11px] text-slate-400 font-medium">Ditolak</p>
+              <p className="text-lg font-extrabold text-slate-900">{stats.rejected}</p>
             </div>
           </div>
         </div>
 
-        {/* ========================================================================= */}
-        {/* TAB 1: PERSETUJUAN (Icon Centang) */}
-        {/* ========================================================================= */}
-        {adminTab === 'persetujuan' && (
-          <div className="space-y-4">
-            <div className="flex items-center justify-between">
-              <div>
-                <h2 className="text-lg font-bold text-slate-900 flex items-center gap-2">
-                  <span className="w-2 h-2 rounded-full bg-amber-500 animate-pulse"></span>
-                  Persetujuan & Operasional Peminjaman ({approvalList.length})
-                </h2>
-                <p className="text-xs text-slate-500">
-                  Daftar pengajuan peminjaman mobil dinas staf yang perlu disetujui atau diselesaikan.
-                </p>
-              </div>
-            </div>
-
-            {approvalList.length > 0 ? (
-              <div className="grid grid-cols-1 gap-4">
-                {approvalList.map(req => (
-                  <div
-                    key={req.id}
-                    className="bg-white rounded-2xl p-5 sm:p-6 shadow-sm border border-slate-200/80 transition-all hover:border-blue-300"
-                  >
-                    <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-4 border-b border-slate-100">
-                      <div className="flex items-start gap-3">
-                        <div className="w-10 h-10 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center shrink-0 mt-0.5">
-                          <Car size={20} />
-                        </div>
-                        <div>
-                          <div className="flex items-center gap-2">
-                            <span className="font-mono text-xs font-bold text-slate-800">{req.id}</span>
-                            {req.status === 'Menunggu' ? (
-                              <span className="bg-amber-50 text-amber-600 border border-amber-200 text-[10px] font-bold px-2 py-0.5 rounded-md">
-                                Menunggu Persetujuan
-                              </span>
-                            ) : (
-                              <span className="bg-emerald-50 text-emerald-600 border border-emerald-200 text-[10px] font-bold px-2 py-0.5 rounded-md flex items-center gap-1">
-                                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-ping" />
-                                Disetujui / Berjalan
-                              </span>
-                            )}
-                          </div>
-                          <h3 className="text-sm font-bold text-slate-900 mt-0.5">
-                            {req.carName} • <span className="font-mono text-blue-600">{req.plateNumber}</span>
-                          </h3>
-                        </div>
-                      </div>
-
-                      <div className="text-left lg:text-right">
-                        <span className="text-[11px] text-slate-400 block font-medium">Waktu Pengajuan</span>
-                        <span className="text-xs font-semibold text-slate-700">{req.requestDate}</span>
-                      </div>
-                    </div>
-
-                    {/* Details Grid */}
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 py-4 text-xs">
-                      <div>
-                        <span className="text-[10px] text-slate-400 font-medium block">Peminjam</span>
-                        <p className="font-bold text-slate-800">{req.borrowerName}</p>
-                        <p className="text-[11px] text-slate-500">{req.division}</p>
-                      </div>
-
-                      <div>
-                        <span className="text-[10px] text-slate-400 font-medium block">Jadwal Perjalanan</span>
-                        <p className="font-bold text-slate-800">{req.startDate} ({req.startTime})</p>
-                        <p className="text-[11px] text-blue-600 font-semibold">{req.duration}</p>
-                      </div>
-
-                      <div>
-                        <span className="text-[10px] text-slate-400 font-medium block">Destinasi</span>
-                        <p className="font-medium text-slate-800 line-clamp-1">{req.destination}</p>
-                        <p className="text-[11px] text-slate-500">Layanan: <strong className="text-slate-700">{req.driverOption}</strong></p>
-                      </div>
-
-                      <div>
-                        <span className="text-[10px] text-slate-400 font-medium block">Keperluan</span>
-                        <p className="text-slate-600 text-[11px] line-clamp-2">{req.purpose}</p>
-                      </div>
-                    </div>
-
-                    {/* Action Approval / Complete Buttons */}
-                    <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-slate-100">
-                      <button
-                        type="button"
-                        onClick={() => setSelectedDetail(req)}
-                        className="px-4 py-2 rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-50 text-xs font-semibold transition-colors cursor-pointer"
-                      >
-                        Detail Lengkap
-                      </button>
-
-                      {req.status === 'Menunggu' ? (
-                        <>
-                          <button
-                            type="button"
-                            onClick={() => handleReject(req.id)}
-                            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-red-50 hover:bg-red-100 text-red-600 text-xs font-bold transition-colors cursor-pointer border border-red-200"
-                          >
-                            <X size={14} strokeWidth={3} />
-                            <span>Tolak</span>
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() => handleApprove(req.id)}
-                            className="inline-flex items-center gap-1.5 px-5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold shadow-md transition-all cursor-pointer"
-                          >
-                            <Check size={14} strokeWidth={3} />
-                            <span>Setujui Peminjaman</span>
-                          </button>
-                        </>
-                      ) : (
-                        /* GREEN BUTTON FOR ADMIN TO MANUALLY COMPLETE LOAN ON BEHALF OF STAFF */
-                        <button
-                          type="button"
-                          onClick={() => handleFinishByAdmin(req.id, req.carName)}
-                          className="inline-flex items-center gap-1.5 px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-md transition-all cursor-pointer animate-pulse"
-                        >
-                          <Check size={14} strokeWidth={3} />
-                          <span>Selesai Peminjaman</span>
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <div className="bg-white rounded-2xl p-12 text-center border border-slate-200/80 space-y-3">
-                <div className="w-12 h-12 rounded-full bg-emerald-100 text-emerald-600 flex items-center justify-center mx-auto">
-                  <Check size={24} strokeWidth={3} />
-                </div>
-                <h3 className="text-sm font-bold text-slate-800">Semua Peminjaman Telah Ditinjau & Selesai</h3>
-                <p className="text-xs text-slate-400 max-w-sm mx-auto">
-                  Tidak ada peminjaman yang berstatus menunggu persetujuan atau sedang berjalan saat ini.
-                </p>
-              </div>
-            )}
+        {/* Category Filter for Persetujuan & Archive */}
+        {adminTab !== 'user' && (
+          <div className="bg-white p-1.5 rounded-2xl border border-slate-200/80 shadow-2xs grid grid-cols-3 gap-1 max-w-md">
+            {(
+              [
+                { value: 'Semua', shortLabel: 'Semua', fullLabel: 'Semua' },
+                { value: 'Mobil Dinas', shortLabel: 'Mobil', fullLabel: 'Mobil Dinas' },
+                { value: 'Ruangan Rapat', shortLabel: 'Ruangan', fullLabel: 'Ruangan Rapat' },
+              ] as const
+            ).map((cat) => (
+              <button
+                key={cat.value}
+                type="button"
+                onClick={() => setCategoryFilter(cat.value)}
+                className={`py-2 px-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
+                  categoryFilter === cat.value
+                    ? 'bg-[#00529c] text-white shadow-xs'
+                    : 'text-slate-600 hover:bg-slate-50'
+                }`}
+              >
+                {cat.value === 'Mobil Dinas' && <Car size={13} className="shrink-0" />}
+                {cat.value === 'Ruangan Rapat' && <DoorOpen size={13} className="shrink-0" />}
+                <span className="sm:hidden">{cat.shortLabel}</span>
+                <span className="hidden sm:inline">{cat.fullLabel}</span>
+              </button>
+            ))}
           </div>
         )}
 
-        {/* ========================================================================= */}
-        {/* TAB 2: ARCHIVE (Icon Archive) */}
-        {/* ========================================================================= */}
-        {adminTab === 'archive' && (
-          <div className="space-y-4">
-            <div className="flex items-center justify-between">
-              <div>
-                <h2 className="text-lg font-bold text-slate-900">
-                  Arsip & Riwayat Seluruh Peminjaman
-                </h2>
-                <p className="text-xs text-slate-500">
-                  Rekapitulasi lengkap seluruh pengajuan operasional kendaraan dinas kantor.
+        {/* ================= TAB 1: PERSETUJUAN ================= */}
+        {adminTab === 'persetujuan' && (
+          <section className="space-y-3.5">
+            <h2 className="text-base font-extrabold text-slate-900">
+              Pengajuan Aktif ({approvalList.length})
+            </h2>
+
+            {approvalList.length === 0 ? (
+              <div className="bg-white rounded-3xl p-10 text-center border border-slate-200/80 space-y-2">
+                <div className="w-12 h-12 rounded-2xl bg-emerald-50 text-emerald-600 flex items-center justify-center mx-auto">
+                  <Check size={24} strokeWidth={3} />
+                </div>
+                <p className="text-sm font-bold text-slate-800">Semua Pengajuan Sudah Ditangani</p>
+                <p className="text-xs text-slate-400">
+                  Tidak ada peminjaman mobil atau ruangan rapat yang menunggu saat ini.
                 </p>
               </div>
-            </div>
+            ) : (
+              <div className="space-y-3.5">
+                {approvalList.map((req) => {
+                  const isRoom = req.category === 'Ruangan Rapat';
+                  return (
+                    <article
+                      key={`${req.category}-${req.id}`}
+                      className="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200/80 shadow-2xs space-y-3.5"
+                    >
+                      <div className="flex flex-wrap items-start justify-between gap-2 pb-3 border-b border-slate-100">
+                        <div className="space-y-1">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span
+                              className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg text-[10px] font-bold border ${
+                                isRoom
+                                  ? 'bg-indigo-50 text-indigo-700 border-indigo-200'
+                                  : 'bg-sky-50 text-sky-700 border-sky-200'
+                              }`}
+                            >
+                              {isRoom ? <DoorOpen size={12} /> : <Car size={12} />}
+                              {req.category}
+                            </span>
+                            <span className="font-mono text-xs font-bold text-slate-700">{req.id}</span>
+                            <span
+                              className={`text-[10px] font-bold px-2 py-0.5 rounded-md border ${
+                                req.status === 'Menunggu'
+                                  ? 'bg-amber-50 text-amber-700 border-amber-200'
+                                  : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                              }`}
+                            >
+                              {req.status === 'Menunggu' ? 'Menunggu' : 'Disetujui / Aktif'}
+                            </span>
+                          </div>
+                          <h3 className="text-sm sm:text-base font-extrabold text-slate-900">
+                            {req.facilityName}{' '}
+                            <span className="text-xs font-mono text-blue-600 font-bold">
+                              • {req.facilityMeta}
+                            </span>
+                          </h3>
+                        </div>
+                        <span className="text-[11px] text-slate-400">{req.requestDate}</span>
+                      </div>
 
-            {/* Filter Tabs */}
-            <div className="flex items-center gap-6 border-b border-slate-200 text-xs font-medium overflow-x-auto pb-0.5">
-              {(['Semua', 'Menunggu', 'Disetujui', 'Selesai', 'Ditolak'] as const).map(tab => (
-                <button
-                  key={tab}
-                  onClick={() => setArchiveStatusFilter(tab)}
-                  className={`pb-2.5 transition-all relative cursor-pointer font-semibold ${
-                    archiveStatusFilter === tab
-                      ? 'text-blue-600 font-bold'
-                      : 'text-slate-500 hover:text-slate-800'
-                  }`}
-                >
-                  {tab}
-                  {archiveStatusFilter === tab && (
-                    <span className="absolute bottom-0 left-0 right-0 h-0.5 bg-blue-600 rounded-full" />
-                  )}
-                </button>
-              ))}
-            </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+                        <div>
+                          <span className="text-[10px] text-slate-400 block">Peminjam</span>
+                          <p className="font-bold text-slate-800">{req.borrowerName}</p>
+                          <p className="text-[11px] text-blue-600 font-semibold">{req.division}</p>
+                        </div>
+                        <div>
+                          <span className="text-[10px] text-slate-400 block">Jadwal</span>
+                          <p className="font-bold text-slate-800">
+                            {req.startDate} ({req.startTime}
+                            {isRoom ? ` - ${req.endTime}` : ''})
+                          </p>
+                          <p className="text-[11px] text-slate-500">{req.duration}</p>
+                        </div>
+                        <div>
+                          <span className="text-[10px] text-slate-400 block">
+                            {isRoom ? 'Agenda Rapat' : 'Tujuan'}
+                          </span>
+                          <p className="font-semibold text-slate-800 line-clamp-2">
+                            {req.destinationOrAgenda}
+                          </p>
+                        </div>
+                        <div>
+                          <span className="text-[10px] text-slate-400 block">
+                            {isRoom ? 'Peserta & Catatan' : 'Keperluan & Pengemudi'}
+                          </span>
+                          <p className="font-semibold text-slate-700">{req.driverOrParticipants}</p>
+                          <p className="text-[11px] text-slate-500 line-clamp-1">{req.purposeOrNotes}</p>
+                        </div>
+                      </div>
 
-            {/* Search & Export Action Bar */}
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="relative w-full max-w-md">
-                <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
-                <input
-                  type="text"
-                  placeholder="Cari ID, peminjam, mobil, atau tujuan..."
-                  value={searchQuery}
-                  onChange={e => setSearchQuery(e.target.value)}
-                  className="w-full pl-9 pr-4 py-2.5 bg-white border border-slate-200 rounded-xl text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 transition-all shadow-xs"
-                />
+                      <div className="flex flex-wrap items-center justify-end gap-2 pt-3 border-t border-slate-100">
+                        <button
+                          type="button"
+                          onClick={() => setSelectedDetail(req)}
+                          className="px-3.5 py-2 rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-50 text-xs font-bold cursor-pointer"
+                        >
+                          Detail
+                        </button>
+
+                        {req.status === 'Menunggu' ? (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => updateReservationStatus(req, 'Ditolak')}
+                              className="inline-flex items-center gap-1 px-3.5 py-2 rounded-xl bg-red-50 hover:bg-red-100 text-red-600 border border-red-200 text-xs font-bold cursor-pointer"
+                            >
+                              <X size={14} strokeWidth={3} />
+                              <span>Tolak</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => updateReservationStatus(req, 'Disetujui')}
+                              className="inline-flex items-center gap-1 px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold shadow-xs cursor-pointer"
+                            >
+                              <Check size={14} strokeWidth={3} />
+                              <span>Setujui</span>
+                            </button>
+                          </>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => updateReservationStatus(req, 'Selesai')}
+                            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs cursor-pointer"
+                          >
+                            <Check size={14} strokeWidth={3} />
+                            <span>Tandai Selesai</span>
+                          </button>
+                        )}
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        )}
+
+        {/* ================= TAB 2: ARCHIVE ================= */}
+        {adminTab === 'archive' && (
+          <section className="space-y-4">
+            {/* Search, Status Filter Dropdown & Action Buttons */}
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+              <div className="flex items-center gap-2 flex-1 sm:max-w-lg">
+                <div className="relative flex-1">
+                  <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+                  <input
+                    type="text"
+                    placeholder="Cari ID, peminjam, fasilitas, agenda..."
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    className="w-full pl-9 pr-3 py-2.5 bg-white border border-slate-200 rounded-xl text-xs text-slate-900 focus:outline-none focus:border-blue-500"
+                  />
+                </div>
+
+                <div className="relative shrink-0">
+                  <SlidersHorizontal
+                    size={14}
+                    className={`absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none ${
+                      archiveStatusFilter === 'Semua' ? 'text-slate-500' : 'text-blue-600'
+                    }`}
+                  />
+                  <select
+                    aria-label="Filter status arsip"
+                    value={archiveStatusFilter}
+                    onChange={(e) =>
+                      setArchiveStatusFilter(
+                        e.target.value as 'Semua' | 'Menunggu' | 'Disetujui' | 'Selesai' | 'Ditolak'
+                      )
+                    }
+                    className={`appearance-none pl-8 pr-8 py-2.5 rounded-xl text-xs font-bold border shadow-2xs cursor-pointer focus:outline-none focus:border-blue-500 transition-colors ${
+                      archiveStatusFilter === 'Semua'
+                        ? 'bg-white border-slate-200 text-slate-700'
+                        : 'bg-blue-50 border-blue-300 text-blue-700'
+                    }`}
+                  >
+                    <option value="Semua">Semua Status</option>
+                    <option value="Menunggu">Menunggu</option>
+                    <option value="Disetujui">Disetujui</option>
+                    <option value="Selesai">Selesai</option>
+                    <option value="Ditolak">Ditolak</option>
+                  </select>
+                  <ChevronDown
+                    size={14}
+                    className={`absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none ${
+                      archiveStatusFilter === 'Semua' ? 'text-slate-400' : 'text-blue-600'
+                    }`}
+                  />
+                </div>
               </div>
 
-              {/* Export & Action Buttons */}
-              <div className="flex items-center gap-2 shrink-0">
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
                 <button
                   type="button"
-                  onClick={() => exportToExcel(archiveList, 'Riwayat_Peminjaman_Admin')}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 rounded-xl text-xs font-bold transition-all shadow-2xs cursor-pointer active:scale-95"
-                  title="Export data saat ini ke Microsoft Excel (.xlsx)"
+                  onClick={() => exportToExcel(toExportItems(archiveList), 'Riwayat_Peminjaman_Admin')}
+                  className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 px-3 py-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 rounded-xl text-xs font-bold cursor-pointer"
                 >
-                  <FileSpreadsheet size={15} className="text-emerald-600" />
-                  <span>Export Excel</span>
+                  <FileSpreadsheet size={14} />
+                  <span>Excel</span>
                 </button>
-
                 <button
                   type="button"
-                  onClick={() => exportToPDF(archiveList, 'Riwayat_Peminjaman_Admin', 'Laporan Rekapitulasi Peminjaman Kendaraan Dinas')}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2.5 bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 rounded-xl text-xs font-bold transition-all shadow-2xs cursor-pointer active:scale-95"
-                  title="Export data saat ini ke dokumen PDF"
+                  onClick={() =>
+                    exportToPDF(
+                      toExportItems(archiveList),
+                      'Riwayat_Peminjaman_Admin',
+                      'Laporan Rekapitulasi Mobil Dinas & Ruangan Rapat'
+                    )
+                  }
+                  className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 px-3 py-2 bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 rounded-xl text-xs font-bold cursor-pointer"
                 >
-                  <FileText size={15} className="text-red-600" />
-                  <span>Export PDF</span>
+                  <FileText size={14} />
+                  <span>PDF</span>
                 </button>
-
                 <button
                   type="button"
                   onClick={handleClearHistory}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2.5 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-xl text-xs font-bold transition-all shadow-2xs cursor-pointer active:scale-95"
-                  title="Hapus dan bersihkan seluruh isi riwayat peminjaman"
+                  className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 px-3 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-xl text-xs font-bold cursor-pointer"
                 >
-                  <Trash2 size={15} className="text-rose-600" />
-                  <span>Hapus Riwayat</span>
+                  <Trash2 size={14} />
+                  <span>Hapus Semua</span>
                 </button>
               </div>
             </div>
 
-            {/* Table */}
-            <div className="bg-white rounded-2xl shadow-sm border border-slate-200/80 overflow-hidden">
+            {/* Mobile Card List */}
+            <div className="space-y-3 md:hidden">
+              {archiveList.length === 0 ? (
+                <div className="bg-white rounded-2xl p-8 text-center text-xs text-slate-400 border border-slate-200/80">
+                  Tidak ada data peminjaman ditemukan.
+                </div>
+              ) : (
+                archiveList.map((r) => (
+                  <div
+                    key={`${r.category}-${r.id}`}
+                    className="bg-white rounded-2xl p-4 border border-slate-200/80 shadow-2xs space-y-2.5 text-xs"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono font-bold text-blue-700">{r.id}</span>
+                      <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-700">
+                        {r.status}
+                      </span>
+                    </div>
+                    <p className="font-extrabold text-slate-900">
+                      {r.facilityName} <span className="text-slate-400 font-normal">({r.category})</span>
+                    </p>
+                    <p className="text-slate-600">
+                      {r.borrowerName} • {r.division}
+                    </p>
+                    <p className="text-[11px] text-slate-500">
+                      {r.startDate} ({r.startTime}) — {r.destinationOrAgenda}
+                    </p>
+                    <div className="flex justify-end gap-3 pt-2 border-t border-slate-100">
+                      <button
+                        type="button"
+                        onClick={() => setSelectedDetail(r)}
+                        className="font-bold text-blue-600 cursor-pointer"
+                      >
+                        Detail
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteReservation(r)}
+                        className="font-bold text-rose-600 cursor-pointer"
+                      >
+                        Hapus
+                      </button>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+
+            {/* Desktop Table */}
+            <div className="hidden md:block bg-white rounded-2xl shadow-2xs border border-slate-200/80 overflow-hidden">
               <div className="overflow-x-auto">
                 <table className="w-full text-left border-collapse text-xs">
                   <thead>
-                    <tr className="border-b border-slate-100 text-slate-400 font-medium">
-                      <th className="py-4 px-5 font-semibold">No. Reservasi</th>
-                      <th className="py-4 px-5 font-semibold">Peminjam</th>
-                      <th className="py-4 px-5 font-semibold">Mobil</th>
-                      <th className="py-4 px-5 font-semibold">Jadwal</th>
-                      <th className="py-4 px-5 font-semibold">Tujuan</th>
-                      <th className="py-4 px-5 font-semibold text-center">Status</th>
-                      <th className="py-4 px-5 font-semibold text-right">Aksi</th>
+                    <tr className="border-b border-slate-100 bg-slate-50/70 text-slate-500">
+                      <th className="py-3.5 px-4 font-semibold">Reservasi</th>
+                      <th className="py-3.5 px-4 font-semibold">Peminjam</th>
+                      <th className="py-3.5 px-4 font-semibold">Fasilitas</th>
+                      <th className="py-3.5 px-4 font-semibold">Jadwal</th>
+                      <th className="py-3.5 px-4 font-semibold">Tujuan / Agenda</th>
+                      <th className="py-3.5 px-4 font-semibold text-center">Status</th>
+                      <th className="py-3.5 px-4 font-semibold text-right">Aksi</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {archiveList.length > 0 ? (
-                      archiveList.map(r => (
-                        <tr key={r.id} className="hover:bg-slate-50/70 transition-colors">
-                          <td className="py-4 px-5 font-mono font-medium text-slate-700">{r.id}</td>
-                          <td className="py-4 px-5">
+                    {archiveList.length === 0 ? (
+                      <tr>
+                        <td colSpan={7} className="py-10 text-center text-slate-400">
+                          Tidak ada data peminjaman ditemukan.
+                        </td>
+                      </tr>
+                    ) : (
+                      archiveList.map((r) => (
+                        <tr key={`${r.category}-${r.id}`} className="hover:bg-slate-50/70">
+                          <td className="py-3.5 px-4">
+                            <p className="font-mono font-bold text-slate-700">{r.id}</p>
+                            <span className="text-[10px] font-bold text-blue-600">{r.category}</span>
+                          </td>
+                          <td className="py-3.5 px-4">
                             <p className="font-bold text-slate-800">{r.borrowerName}</p>
                             <p className="text-[11px] text-slate-400">{r.division}</p>
                           </td>
-                          <td className="py-4 px-5">
-                            <p className="font-semibold text-slate-800">{r.carName}</p>
-                            <p className="text-[11px] text-slate-400 font-mono">{r.plateNumber}</p>
+                          <td className="py-3.5 px-4">
+                            <p className="font-semibold text-slate-800">{r.facilityName}</p>
+                            <p className="text-[11px] text-slate-400 font-mono">{r.facilityMeta}</p>
                           </td>
-                          <td className="py-4 px-5">
+                          <td className="py-3.5 px-4">
                             <p className="font-medium text-slate-800">{r.startDate}</p>
-                            <p className="text-[11px] text-blue-600 font-semibold">{r.duration}</p>
+                            <p className="text-[11px] text-blue-600 font-semibold">
+                              {r.startTime}
+                              {r.category === 'Ruangan Rapat' ? ` - ${r.endTime}` : ''}
+                            </p>
                           </td>
-                          <td className="py-4 px-5 text-slate-700 max-w-xs truncate">{r.destination}</td>
-                          <td className="py-4 px-5 text-center">
-                            {r.status === 'Menunggu' && (
-                              <span className="bg-amber-50 text-amber-600 px-2.5 py-1 rounded-full text-[11px] font-semibold border border-amber-200">
-                                Menunggu
-                              </span>
-                            )}
-                            {r.status === 'Disetujui' && (
-                              <span className="bg-emerald-50 text-emerald-600 px-2.5 py-1 rounded-full text-[11px] font-semibold border border-emerald-200">
-                                Disetujui
-                              </span>
-                            )}
-                            {r.status === 'Selesai' && (
-                              <span className="bg-blue-50 text-blue-600 px-2.5 py-1 rounded-full text-[11px] font-semibold border border-blue-200">
-                                Selesai
-                              </span>
-                            )}
-                            {r.status === 'Ditolak' && (
-                              <span className="bg-red-50 text-red-600 px-2.5 py-1 rounded-full text-[11px] font-semibold border border-red-200">
-                                Ditolak
-                              </span>
-                            )}
+                          <td className="py-3.5 px-4 max-w-[200px] truncate text-slate-700">
+                            {r.destinationOrAgenda}
                           </td>
-                          <td className="py-4 px-5 text-right whitespace-nowrap">
+                          <td className="py-3.5 px-4 text-center">
+                            <span
+                              className={`px-2.5 py-1 rounded-full text-[11px] font-bold border ${
+                                r.status === 'Menunggu'
+                                  ? 'bg-amber-50 text-amber-700 border-amber-200'
+                                  : r.status === 'Disetujui'
+                                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                  : r.status === 'Selesai'
+                                  ? 'bg-blue-50 text-blue-700 border-blue-200'
+                                  : 'bg-red-50 text-red-700 border-red-200'
+                              }`}
+                            >
+                              {r.status}
+                            </span>
+                          </td>
+                          <td className="py-3.5 px-4 text-right whitespace-nowrap">
                             <button
                               type="button"
                               onClick={() => setSelectedDetail(r)}
-                              className="text-xs font-semibold text-blue-600 hover:underline cursor-pointer mr-3"
+                              className="font-bold text-blue-600 hover:underline mr-3 cursor-pointer"
                             >
                               Detail
                             </button>
                             <button
                               type="button"
-                              onClick={() => handleDeleteReservation(r.id)}
-                              className="text-xs font-semibold text-rose-600 hover:text-rose-800 hover:underline cursor-pointer"
-                              title="Hapus data riwayat ini"
+                              onClick={() => handleDeleteReservation(r)}
+                              className="font-bold text-rose-600 hover:underline cursor-pointer"
                             >
                               Hapus
                             </button>
                           </td>
                         </tr>
                       ))
-                    ) : (
-                      <tr>
-                        <td colSpan={7} className="py-12 text-center text-slate-400">
-                          Tidak ada data peminjaman ditemukan.
-                        </td>
-                      </tr>
                     )}
                   </tbody>
                 </table>
               </div>
             </div>
-          </div>
+          </section>
         )}
 
-        {/* ========================================================================= */}
-        {/* TAB 3: USER (Icon User/Account) */}
-        {/* ========================================================================= */}
+        {/* ================= TAB 3: PEGAWAI ================= */}
         {adminTab === 'user' && (
-          <div className="space-y-4">
-            <div className="flex items-center justify-between">
-              <div>
-                <h2 className="text-lg font-bold text-slate-900">
-                  Daftar Pengguna & Staff
-                </h2>
-                <p className="text-xs text-slate-500">
-                  Data pegawai kantor yang memiliki akses peminjaman mobil dinas.
-                </p>
-              </div>
-            </div>
+          <section className="space-y-4">
+            <h2 className="text-base font-extrabold text-slate-900">
+              Daftar Pegawai & Pengguna ({users.length})
+            </h2>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+              {users.map((u) => {
+                const count = reservations.filter(
+                  (r) =>
+                    (r.userId && r.userId === u.id) ||
+                    (u.division && r.division.toLowerCase() === u.division.toLowerCase())
+                ).length;
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-              {users.length === 0 ? (
-                <div className="col-span-full py-12 text-center text-slate-400 font-medium bg-white rounded-2xl border border-slate-200/80">
-                  Belum ada pegawai/user yang terdaftar di database.
-                </div>
-              ) : (
-                users.map((u, i) => {
-                  const uName = (u.name || u.username || '').toLowerCase();
-                  const uDiv = (u.division || u.username || '').toLowerCase();
-
-                  const pinjamCount = reservations.filter(r => {
-                    if (r.userId && u.id && r.userId === u.id) return true;
-                    const rName = (r.borrowerName || '').toLowerCase();
-                    const rDiv = (r.division || '').toLowerCase();
-
-                    const matchName = uName && uName !== '-' && (rName.includes(uName) || uName.includes(rName));
-                    const matchDivision = uDiv && uDiv !== '-' && (rDiv.includes(uDiv) || uDiv.includes(rDiv) || rName.includes(uDiv));
-
-                    return matchName || matchDivision;
-                  }).length;
-
-                  const roleUpper = (u.role || 'STAFF').toUpperCase();
-                  const roleBadgeClass =
-                    roleUpper === 'SUPERADMIN'
-                      ? 'bg-purple-50 text-purple-700 border-purple-200'
-                      : roleUpper === 'ADMIN'
-                      ? 'bg-blue-50 text-blue-700 border-blue-200'
-                      : 'bg-emerald-50 text-emerald-700 border-emerald-200';
-
-                  return (
-                    <div key={u.id || i} className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-xs space-y-3.5 hover:border-blue-300 transition-all">
-                      <div className="flex items-center justify-between">
-                        <div className="flex items-center gap-3">
-                          <div className="w-11 h-11 rounded-full bg-gradient-to-br from-blue-500 to-indigo-600 text-white flex items-center justify-center font-bold text-sm shadow-sm">
-                            {u.name ? u.name.charAt(0).toUpperCase() : 'U'}
-                          </div>
-                          <div>
-                            <h4 className="text-sm font-bold text-slate-900">{u.name}</h4>
-                            <p className="text-[11px] text-slate-400 font-mono">NIP: {u.nip || '-'}</p>
-                          </div>
+                return (
+                  <div
+                    key={u.id}
+                    className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-2xs space-y-3"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-3">
+                        <div className="w-10 h-10 rounded-full bg-blue-600 text-white flex items-center justify-center font-bold text-sm">
+                          {(u.name || u.username).charAt(0).toUpperCase()}
                         </div>
-
-                        <span className={`text-[10px] font-bold px-2.5 py-1 rounded-full border ${roleBadgeClass}`}>
-                          {roleUpper}
-                        </span>
+                        <div>
+                          <h3 className="text-sm font-bold text-slate-900">{u.name}</h3>
+                          <p className="text-[11px] text-slate-400 font-mono">@{u.username}</p>
+                        </div>
                       </div>
-
-                      <div className="pt-3 border-t border-slate-100 text-xs space-y-2 text-slate-600">
-                        <p className="flex justify-between items-center">
-                          <span className="text-slate-400">Divisi Unit:</span>
-                          <strong className="text-slate-800 font-semibold">{u.division || u.username || '-'}</strong>
-                        </p>
-                        <p className="flex justify-between items-center">
-                          <span className="text-slate-400">Total Riwayat Pinjam:</span>
-                          <strong className="text-blue-600 font-bold bg-blue-50 px-2 py-0.5 rounded-md border border-blue-100">
-                            {pinjamCount}x Peminjaman
-                          </strong>
-                        </p>
-                      </div>
+                      <span className="text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200 uppercase">
+                        {u.role}
+                      </span>
                     </div>
-                  );
-                })
-              )}
+                    <div className="pt-2.5 border-t border-slate-100 text-xs flex justify-between">
+                      <span className="text-slate-500">{u.division || '-'}</span>
+                      <span className="font-bold text-blue-600">{count}x Peminjaman</span>
+                    </div>
+                  </div>
+                );
+              })}
             </div>
-          </div>
+          </section>
         )}
-
-        {/* ========================================================================= */}
-        {/* TAB 4: PENGATURAN (Icon Settings/Gear) */}
-        {/* ========================================================================= */}
-        {adminTab === 'pengaturan' && (
-          <div className="space-y-4">
-            <div>
-              <h2 className="text-lg font-bold text-slate-900">
-                Pengaturan Sistem Peminjaman
-              </h2>
-              <p className="text-xs text-slate-500">
-                Konfigurasi parameter operasional dan kebijakan pool kendaraan kantor.
-              </p>
-            </div>
-
-            <div className="bg-white rounded-2xl p-6 sm:p-8 border border-slate-200/80 shadow-xs space-y-6 max-w-3xl">
-              <div className="space-y-4">
-                <h3 className="text-xs font-bold text-slate-800 uppercase tracking-wider border-b border-slate-100 pb-2">
-                  Aturan & Kebijakan Pool
-                </h3>
-
-                <div className="flex items-center justify-between py-2 border-b border-slate-100">
-                  <div>
-                    <p className="text-xs font-bold text-slate-800">Wajib Persetujuan Atasan</p>
-                    <p className="text-[11px] text-slate-400">Setiap pengajuan memerlukan persetujuan manual koordinator pool</p>
-                  </div>
-                  <input type="checkbox" defaultChecked className="w-4 h-4 text-blue-600 rounded cursor-pointer" />
-                </div>
-
-                <div className="flex items-center justify-between py-2 border-b border-slate-100">
-                  <div>
-                    <p className="text-xs font-bold text-slate-800">Notifikasi Otomatis WhatsApp / SMS</p>
-                    <p className="text-[11px] text-slate-400">Kirim tiket konfirmasi langsung ke nomor WhatsApp staf peminjam</p>
-                  </div>
-                  <input type="checkbox" defaultChecked className="w-4 h-4 text-blue-600 rounded cursor-pointer" />
-                </div>
-
-                <div className="flex items-center justify-between py-2 border-b border-slate-100">
-                  <div>
-                    <p className="text-xs font-bold text-slate-800">Batas Maksimal Durasi Dinas</p>
-                    <p className="text-[11px] text-slate-400">Maksimum hari peminjaman tanpa persetujuan khusus direksi</p>
-                  </div>
-                  <select defaultValue="7" className="text-xs font-bold px-3 py-1.5 border border-slate-200 rounded-lg bg-white">
-                    <option value="3">3 Hari</option>
-                    <option value="7">7 Hari</option>
-                    <option value="14">14 Hari</option>
-                  </select>
-                </div>
-              </div>
-
-              <div className="pt-4 flex justify-end">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setAlertMessage({ type: 'success', text: 'Pengaturan sistem berhasil disimpan.' });
-                    setTimeout(() => setAlertMessage(null), 3000);
-                  }}
-                  className="px-6 py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs rounded-xl shadow-md transition-all cursor-pointer"
-                >
-                  Simpan Pengaturan
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
-
       </div>
 
-      {/* Detail Modal Dialog */}
+      {/* Detail Modal */}
       {selectedDetail && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs overflow-y-auto">
-          <div className="bg-white rounded-3xl p-6 sm:p-8 max-w-lg w-full shadow-2xl border border-slate-200 space-y-4 my-8">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs">
+          <div className="bg-white rounded-3xl p-6 max-w-md w-full shadow-2xl border border-slate-200 space-y-4 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <div>
-                <span className="text-[10px] font-bold text-blue-600 uppercase tracking-wider">Detail Reservasi</span>
+                <span className="text-[10px] font-bold text-blue-600 uppercase">
+                  {selectedDetail.category}
+                </span>
                 <h3 className="text-base font-extrabold text-slate-900">{selectedDetail.id}</h3>
               </div>
               <button
                 type="button"
                 onClick={() => setSelectedDetail(null)}
-                className="w-7 h-7 rounded-full bg-slate-100 hover:bg-slate-200 flex items-center justify-center text-slate-500 cursor-pointer"
+                className="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 flex items-center justify-center text-slate-600 cursor-pointer"
               >
                 <X size={16} />
               </button>
             </div>
 
             <div className="space-y-3 text-xs">
-              <div className="bg-slate-50 p-3.5 rounded-xl space-y-1">
-                <p className="text-[10px] text-slate-400 font-bold uppercase">Kendaraan</p>
-                <p className="font-bold text-slate-900 text-sm">{selectedDetail.carName}</p>
-                <p className="font-mono text-blue-600 font-bold">{selectedDetail.plateNumber}</p>
+              <div className="bg-slate-50 p-3.5 rounded-xl">
+                <p className="font-extrabold text-slate-900 text-sm">{selectedDetail.facilityName}</p>
+                <p className="text-blue-600 font-mono font-bold">{selectedDetail.facilityMeta}</p>
               </div>
-
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <span className="text-[10px] text-slate-400 font-medium block">Peminjam</span>
+                  <span className="text-[10px] text-slate-400 block">Peminjam</span>
                   <p className="font-bold text-slate-800">{selectedDetail.borrowerName}</p>
-                  <p className="text-[11px] text-slate-500">{selectedDetail.division}</p>
+                  <p className="text-slate-500">{selectedDetail.division}</p>
                 </div>
                 <div>
-                  <span className="text-[10px] text-slate-400 font-medium block">Kontak</span>
+                  <span className="text-[10px] text-slate-400 block">Kontak</span>
                   <p className="font-bold text-slate-800">{selectedDetail.phone}</p>
-                  <p className="text-[11px] text-slate-500 font-mono">{selectedDetail.nip}</p>
+                  <p className="text-slate-500">{selectedDetail.driverOrParticipants}</p>
                 </div>
               </div>
-
               <div>
-                <span className="text-[10px] text-slate-400 font-medium block">Jadwal Peminjaman</span>
-                <p className="font-semibold text-slate-800">{selectedDetail.startDate} ({selectedDetail.startTime}) s/d {selectedDetail.endDate} ({selectedDetail.endTime})</p>
-                <p className="text-blue-600 font-bold text-[11px]">Durasi: {selectedDetail.duration}</p>
+                <span className="text-[10px] text-slate-400 block">Jadwal</span>
+                <p className="font-semibold text-slate-800">
+                  {selectedDetail.startDate} ({selectedDetail.startTime}) s/d {selectedDetail.endDate} ({selectedDetail.endTime})
+                </p>
               </div>
-
               <div>
-                <span className="text-[10px] text-slate-400 font-medium block">Tujuan & Keperluan</span>
-                <p className="font-semibold text-slate-800">{selectedDetail.destination}</p>
-                <p className="text-slate-600 text-[11px] mt-0.5">{selectedDetail.purpose}</p>
-              </div>
-
-              <div>
-                <span className="text-[10px] text-slate-400 font-medium block">Status Saat Ini</span>
-                <span className="inline-block mt-1 font-bold text-xs px-2.5 py-0.5 rounded-md bg-blue-50 text-blue-700 border border-blue-200">
-                  {selectedDetail.status}
+                <span className="text-[10px] text-slate-400 block">
+                  {selectedDetail.category === 'Ruangan Rapat' ? 'Agenda & Catatan' : 'Tujuan & Keperluan'}
                 </span>
+                <p className="font-bold text-slate-800">{selectedDetail.destinationOrAgenda}</p>
+                <p className="text-slate-600 mt-0.5">{selectedDetail.purposeOrNotes}</p>
               </div>
             </div>
 
-            <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-100">
+            <div className="flex flex-wrap justify-end gap-2 pt-3 border-t border-slate-100">
               <button
                 type="button"
                 onClick={() => setSelectedDetail(null)}
-                className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold text-slate-600 cursor-pointer"
               >
                 Tutup
               </button>
@@ -997,36 +997,35 @@ export default function AdminPage() {
                 <>
                   <button
                     type="button"
-                    onClick={() => handleReject(selectedDetail.id)}
-                    className="px-4 py-2 rounded-xl bg-red-50 text-red-600 hover:bg-red-100 text-xs font-bold cursor-pointer border border-red-200"
+                    onClick={() => updateReservationStatus(selectedDetail, 'Ditolak')}
+                    className="px-4 py-2 rounded-xl bg-red-600 text-white text-xs font-bold cursor-pointer"
                   >
                     Tolak
                   </button>
                   <button
                     type="button"
-                    onClick={() => handleApprove(selectedDetail.id)}
-                    className="px-4 py-2 rounded-xl bg-emerald-600 text-white hover:bg-emerald-700 text-xs font-bold cursor-pointer shadow-md"
+                    onClick={() => updateReservationStatus(selectedDetail, 'Disetujui')}
+                    className="px-4 py-2 rounded-xl bg-blue-600 text-white text-xs font-bold cursor-pointer"
                   >
                     Setujui
                   </button>
                 </>
+              )}
+              {selectedDetail.status === 'Disetujui' && (
+                <button
+                  type="button"
+                  onClick={() => updateReservationStatus(selectedDetail, 'Selesai')}
+                  className="px-4 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold cursor-pointer"
+                >
+                  Tandai Selesai
+                </button>
               )}
             </div>
           </div>
         </div>
       )}
 
-      {/* Floating Admin Dock */}
-      <div className="fixed bottom-3 left-0 right-0 z-50 flex justify-center pointer-events-auto">
-        <Dock
-          items={adminDockItems}
-          panelHeight={68}
-          baseItemSize={50}
-          magnification={70}
-          distance={200}
-        />
-      </div>
-
+      <BottomNav items={navItems} />
     </div>
   );
 }

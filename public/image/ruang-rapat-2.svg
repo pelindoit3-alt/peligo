@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 500" fill="none">
+  <defs>
+    <linearGradient id="bg2" x1="0" y1="0" x2="800" y2="500" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#eff6ff"/>
+      <stop offset="100%" stop-color="#e0e7ff"/>
+    </linearGradient>
+    <linearGradient id="board2" x1="220" y1="75" x2="580" y2="215" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1e40af"/>
+      <stop offset="100%" stop-color="#0284c7"/>
+    </linearGradient>
+  </defs>
+  <rect width="800" height="500" rx="32" fill="url(#bg2)"/>
+  <!-- Wide Whiteboard / Smart TV -->
+  <rect x="200" y="68" width="400" height="155" rx="16" fill="#1e293b"/>
+  <rect x="212" y="80" width="376" height="131" rx="8" fill="url(#board2)"/>
+  <circle cx="310" cy="145" r="36" fill="#ffffff" fill-opacity="0.18"/>
+  <path d="M298 145L307 154L325 135" stroke="#ffffff" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="372" y="114" width="165" height="14" rx="7" fill="#ffffff" opacity="0.9"/>
+  <rect x="372" y="140" width="128" height="10" rx="5" fill="#bae6fd" opacity="0.8"/>
+  <rect x="372" y="162" width="145" height="10" rx="5" fill="#bae6fd" opacity="0.65"/>
+  <!-- Rectangular Boardroom Table -->
+  <rect x="180" y="275" width="440" height="118" rx="28" fill="#ffffff" stroke="#cbd5e1" stroke-width="4"/>
+  <rect x="195" y="287" width="410" height="94" rx="20" fill="#f8fafc"/>
+  <!-- Chairs around table -->
+  <rect x="225" y="242" width="60" height="24" rx="10" fill="#00529c"/>
+  <rect x="315" y="242" width="60" height="24" rx="10" fill="#00529c"/>
+  <rect x="425" y="242" width="60" height="24" rx="10" fill="#00529c"/>
+  <rect x="515" y="242" width="60" height="24" rx="10" fill="#00529c"/>
+  <rect x="225" y="402" width="60" height="24" rx="10" fill="#2563eb"/>
+  <rect x="315" y="402" width="60" height="24" rx="10" fill="#2563eb"/>
+  <rect x="425" y="402" width="60" height="24" rx="10" fill="#2563eb"/>
+  <rect x="515" y="402" width="60" height="24" rx="10" fill="#2563eb"/>
+  <rect x="138" y="305" width="28" height="58" rx="10" fill="#0284c7"/>
+  <rect x="634" y="305" width="28" height="58" rx="10" fill="#0284c7"/>
+  <!-- Table center decor -->
+  <rect x="345" y="322" width="110" height="24" rx="12" fill="#e0f2fe" stroke="#38bdf8" stroke-width="2"/>
+  <!-- Label Pill -->
+  <rect x="290" y="448" width="220" height="32" rx="16" fill="#ffffff" fill-opacity="0.9"/>
+  <text x="400" y="469" text-anchor="middle" font-family="Arial, sans-serif" font-size="14" font-weight="700" fill="#1e40af">RUANG RAPAT MARTAPURA</text>
+</svg>

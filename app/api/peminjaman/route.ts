@@ -40,7 +40,15 @@ export async function GET(request: NextRequest) {
       result = await pool.query('SELECT * FROM peminjaman ORDER BY request_date DESC');
     }
 
-    const data = result.rows;
+    const data = result.rows as Array<{
+      id: string;
+      status: string;
+      end_date?: string;
+      end_time?: string;
+      car_id?: string | null;
+      plate_number?: string;
+      [key: string]: unknown;
+    }>;
     const now = new Date();
 
     for (const item of data) {

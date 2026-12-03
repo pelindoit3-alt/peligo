@@ -1,9 +1,10 @@
 import * as XLSX from 'xlsx';
 import jsPDF from 'jspdf';
-import autoTable from 'jspdf-autotable';
+import autoTable, { CellHookData } from 'jspdf-autotable';
 
 export interface ExportItem {
   id: string;
+  category?: 'Mobil Dinas' | 'Ruangan Rapat';
   borrowerName: string;
   nip?: string;
   division?: string;
@@ -23,54 +24,55 @@ export interface ExportItem {
   notes?: string;
 }
 
-export function exportToExcel(data: ExportItem[], fileNamePrefix = 'Riwayat_Peminjaman_Mobil') {
+export function exportToExcel(data: ExportItem[], fileNamePrefix = 'Riwayat_Peminjaman_Fasilitas') {
   if (!data || data.length === 0) {
     alert('Tidak ada data untuk diekspor ke Excel.');
     return;
   }
 
   const rows = data.map((item, index) => ({
-    'No': index + 1,
+    No: index + 1,
     'No. Reservasi': item.id,
+    Kategori: item.category || 'Mobil Dinas',
     'Nama Peminjam': item.borrowerName,
-    'NIP': item.nip || '-',
-    'Divisi': item.division || '-',
+    NIP: item.nip || '-',
+    Divisi: item.division || '-',
     'Kontak / HP': item.phone || '-',
-    'Mobil': item.carName,
-    'Plat Nomor': item.plateNumber,
+    'Fasilitas (Mobil / Ruangan)': item.carName,
+    'Plat / Lokasi': item.plateNumber,
     'Tgl Mulai': item.startDate,
     'Jam Mulai': item.startTime || '-',
     'Tgl Selesai': item.endDate || '-',
     'Jam Selesai': item.endTime || '-',
-    'Durasi': item.duration || '-',
-    'Destinasi / Tujuan': item.destination,
-    'Keperluan': item.purpose || '-',
-    'Layanan Pengemudi': item.driverOption || 'Saya Sendiri',
-    'Status': item.status,
-    'Waktu Pengajuan': item.requestDate || '-'
+    Durasi: item.duration || '-',
+    'Tujuan / Agenda': item.destination,
+    'Keperluan / Catatan': item.purpose || '-',
+    'Pengemudi / Peserta': item.driverOption || '-',
+    Status: item.status,
+    'Waktu Pengajuan': item.requestDate || '-',
   }));
 
   const worksheet = XLSX.utils.json_to_sheet(rows);
-
   worksheet['!cols'] = [
     { wch: 5 },
     { wch: 18 },
+    { wch: 15 },
     { wch: 22 },
-    { wch: 16 },
+    { wch: 14 },
     { wch: 18 },
     { wch: 15 },
-    { wch: 20 },
+    { wch: 24 },
+    { wch: 18 },
+    { wch: 12 },
+    { wch: 10 },
+    { wch: 12 },
+    { wch: 10 },
     { wch: 14 },
-    { wch: 12 },
-    { wch: 10 },
-    { wch: 12 },
-    { wch: 10 },
-    { wch: 12 },
-    { wch: 25 },
-    { wch: 25 },
+    { wch: 26 },
+    { wch: 26 },
     { wch: 18 },
     { wch: 14 },
-    { wch: 20 }
+    { wch: 20 },
   ];
 
   const workbook = XLSX.utils.book_new();
@@ -80,7 +82,11 @@ export function exportToExcel(data: ExportItem[], fileNamePrefix = 'Riwayat_Pemi
   XLSX.writeFile(workbook, `${fileNamePrefix}_${today}.xlsx`);
 }
 
-export function exportToPDF(data: ExportItem[], fileNamePrefix = 'Riwayat_Peminjaman_Mobil', title = 'Laporan Riwayat Peminjaman Kendaraan Dinas') {
+export function exportToPDF(
+  data: ExportItem[],
+  fileNamePrefix = 'Riwayat_Peminjaman_Fasilitas',
+  title = 'Laporan Riwayat Peminjaman Mobil Dinas & Ruangan Rapat'
+) {
   if (!data || data.length === 0) {
     alert('Tidak ada data untuk diekspor ke PDF.');
     return;
@@ -88,7 +94,6 @@ export function exportToPDF(data: ExportItem[], fileNamePrefix = 'Riwayat_Peminj
 
   const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
 
-  // Header Pelindo style
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(15);
   doc.setTextColor(0, 91, 170);
@@ -104,38 +109,37 @@ export function exportToPDF(data: ExportItem[], fileNamePrefix = 'Riwayat_Peminj
   const now = new Date().toLocaleString('id-ID');
   doc.text(`Dicetak pada: ${now} | Total: ${data.length} data transaksi`, 14, 27);
 
-  // Line divider
   doc.setDrawColor(0, 91, 170);
   doc.setLineWidth(0.6);
   doc.line(14, 29, 283, 29);
 
   const tableRows = data.map((item, index) => [
     index + 1,
-    item.id,
-    `${item.borrowerName}
-(${item.division || '-'})`,
-    `${item.carName}
-${item.plateNumber}`,
+    `${item.id}\n[${item.category || 'Mobil'}]`,
+    `${item.borrowerName}\n(${item.division || '-'})`,
+    `${item.carName}\n${item.plateNumber}`,
     `${item.startDate} ${item.startTime || ''}`,
     `${item.endDate || '-'} ${item.endTime || ''}`,
     item.destination,
     item.purpose || '-',
-    item.status
+    item.status,
   ]);
 
   autoTable(doc, {
     startY: 32,
-    head: [[
-      'No',
-      'No. Reservasi',
-      'Peminjam & Divisi',
-      'Mobil & Plat',
-      'Mulai',
-      'Selesai',
-      'Tujuan',
-      'Keperluan',
-      'Status'
-    ]],
+    head: [
+      [
+        'No',
+        'Reservasi',
+        'Peminjam & Divisi',
+        'Fasilitas & Info',
+        'Mulai',
+        'Selesai',
+        'Tujuan / Agenda',
+        'Detail',
+        'Status',
+      ],
+    ],
     body: tableRows,
     theme: 'grid',
     headStyles: {
@@ -143,27 +147,27 @@ ${item.plateNumber}`,
       textColor: [255, 255, 255],
       fontStyle: 'bold',
       fontSize: 8,
-      halign: 'center'
+      halign: 'center',
     },
     bodyStyles: {
       fontSize: 7.5,
-      textColor: [50, 50, 50]
+      textColor: [50, 50, 50],
     },
     columnStyles: {
       0: { cellWidth: 8, halign: 'center' },
-      1: { cellWidth: 26, fontStyle: 'bold' },
-      2: { cellWidth: 35 },
-      3: { cellWidth: 35 },
-      4: { cellWidth: 26 },
-      5: { cellWidth: 26 },
-      6: { cellWidth: 40 },
-      7: { cellWidth: 45 },
-      8: { cellWidth: 22, halign: 'center', fontStyle: 'bold' }
+      1: { cellWidth: 28, fontStyle: 'bold' },
+      2: { cellWidth: 34 },
+      3: { cellWidth: 38 },
+      4: { cellWidth: 25 },
+      5: { cellWidth: 25 },
+      6: { cellWidth: 42 },
+      7: { cellWidth: 42 },
+      8: { cellWidth: 21, halign: 'center', fontStyle: 'bold' },
     },
     alternateRowStyles: {
-      fillColor: [248, 250, 252]
+      fillColor: [248, 250, 252],
     },
-    didParseCell: (cellData: any) => {
+    didParseCell: (cellData: CellHookData) => {
       if (cellData.section === 'body' && cellData.column.index === 8) {
         const val = String(cellData.cell.raw);
         if (val === 'Disetujui') {
@@ -177,7 +181,7 @@ ${item.plateNumber}`,
         }
       }
     },
-    margin: { left: 14, right: 14 }
+    margin: { left: 14, right: 14 },
   });
 
   const today = new Date().toISOString().slice(0, 10);

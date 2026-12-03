@@ -3,7 +3,20 @@
 import React, { useState } from 'react';
 import Image from 'next/image';
 import { useRouter } from 'next/navigation';
-import { Mail, Lock, Eye, EyeOff, LogIn, Headphones, AlertCircle } from 'lucide-react';
+import {
+  User,
+  Lock,
+  Eye,
+  EyeOff,
+  LogIn,
+  AlertCircle,
+  Car,
+  DoorOpen,
+  CheckCircle2,
+  HelpCircle,
+  Loader2,
+  X,
+} from 'lucide-react';
 import { saveSession } from '../lib/auth';
 
 export default function LoginPage() {
@@ -13,6 +26,7 @@ export default function LoginPage() {
   const [showPassword, setShowPassword] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
   const [isLoading, setIsLoading] = useState(false);
+  const [showHelp, setShowHelp] = useState(false);
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -23,7 +37,7 @@ export default function LoginPage() {
       const res = await fetch('/api/auth/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ username: username.trim(), password })
+        body: JSON.stringify({ username: username.trim(), password }),
       });
 
       const json = await res.json();
@@ -34,10 +48,8 @@ export default function LoginPage() {
         return;
       }
 
-      // Save session
       saveSession(json.user);
 
-      // Redirect by role
       const role = json.user.role as string;
       if (role === 'Superadmin') {
         router.push('/superadmin');
@@ -53,144 +65,261 @@ export default function LoginPage() {
   };
 
   return (
-    <div className="min-h-screen w-full bg-[#eaf4fd] flex items-center justify-center p-4 sm:p-8 font-sans">
-      
-      {/* Main Login Card Container */}
-      <div className="bg-[#f9fbfe] border border-white/90 max-w-5xl w-full rounded-[36px] shadow-2xl p-8 sm:p-12 lg:p-14 flex flex-col lg:flex-row items-center justify-between gap-10 lg:gap-14 relative overflow-hidden">
-        
-        {/* ====== LEFT COLUMN: BRANDING & CARS ====== */}
-        <div className="w-full lg:w-1/2 flex flex-col justify-between space-y-8">
-          
+    <div className="min-h-screen w-full bg-gradient-to-br from-[#e6f2fc] via-[#f4f9ff] to-[#dcecfb] flex items-center justify-center p-4 sm:p-6 font-sans relative overflow-hidden">
+      {/* Subtle decorative background accents */}
+      <div className="pointer-events-none absolute -top-24 -left-24 w-72 h-72 rounded-full bg-blue-300/25 blur-3xl" />
+      <div className="pointer-events-none absolute -bottom-24 -right-24 w-80 h-80 rounded-full bg-sky-300/25 blur-3xl" />
 
-          {/* Cars Showcase */}
-          <div className="relative w-full h-72 sm:h-84 lg:h-96 my-2 flex items-center justify-center">
-            <div className="absolute top-0 left-0 w-[68%] sm:w-[70%] z-10 transition-transform duration-300 hover:scale-105">
-              <Image
-                src="/image/mobil pelindo hadap kanan.png"
-                alt="Mobil Pelindo Hadap Kanan"
-                width={440}
-                height={270}
-                priority
-                className="w-full h-auto object-contain drop-shadow-xl"
-              />
-            </div>
-            <div className="absolute bottom-0 right-0 w-[68%] sm:w-[70%] z-20 transition-transform duration-300 hover:scale-105">
-              <Image
-                src="/image/mobil pelindo hadap kiri.png"
-                alt="Mobil Pelindo Hadap Kiri"
-                width={440}
-                height={270}
-                priority
-                className="w-full h-auto object-contain drop-shadow-2xl"
-              />
+      {/* Main Split Card */}
+      <div className="relative z-10 w-full max-w-4xl bg-white rounded-3xl shadow-xl shadow-blue-950/10 border border-white/80 overflow-hidden grid grid-cols-1 lg:grid-cols-12">
+        {/* ================= LEFT BRAND SHOWCASE (Desktop) ================= */}
+        <div className="hidden lg:flex lg:col-span-6 bg-gradient-to-br from-[#003b73] via-[#00529c] to-[#0284c7] text-white p-9 flex-col justify-between relative overflow-hidden">
+          {/* Decorative circles */}
+          <div className="pointer-events-none absolute -top-16 -right-16 w-56 h-56 rounded-full bg-white/10" />
+          <div className="pointer-events-none absolute -bottom-20 -left-16 w-64 h-64 rounded-full bg-sky-300/10" />
+
+          {/* Top Tag */}
+          <div className="relative z-10 space-y-4">
+            <span className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-white/15 backdrop-blur-xs border border-white/20 text-[11px] font-bold tracking-wide">
+              <span className="w-2 h-2 rounded-full bg-emerald-400" />
+              PLORA • PORTAL FASILITAS
+            </span>
+
+            <div className="space-y-2">
+              <h1 className="text-2xl xl:text-3xl font-extrabold leading-tight tracking-tight">
+                Peminjaman Mobil Dinas &amp; Ruang Rapat
+              </h1>
+              <p className="text-xs text-blue-100/90 leading-relaxed">
+                Kelola pengajuan kendaraan operasional dan jadwal ruangan rapat Pelindo dalam satu sistem yang cepat dan terjadwal.
+              </p>
             </div>
           </div>
 
+          {/* Showcase Cards: Car + Meeting Room */}
+          <div className="relative z-10 space-y-3 my-6">
+            <div className="bg-white/12 backdrop-blur-md border border-white/20 rounded-2xl p-3.5 flex items-center gap-3.5">
+              <div className="relative w-24 h-14 rounded-xl bg-white/95 shrink-0 overflow-hidden p-1">
+                <Image
+                  src="/image/mobil pelindo hadap kanan.png"
+                  alt="Mobil Dinas Pelindo"
+                  fill
+                  sizes="96px"
+                  loading="eager"
+                  className="object-contain p-1"
+                />
+              </div>
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5 text-sky-200 text-[10px] font-bold uppercase tracking-wider">
+                  <Car size={13} />
+                  <span>Mobil Dinas</span>
+                </div>
+                <p className="text-xs font-bold text-white mt-0.5">Armada Operasional</p>
+                <p className="text-[11px] text-blue-100/80 truncate">
+                  Pantau ketersediaan &amp; ajukan real-time
+                </p>
+              </div>
+            </div>
+
+            <div className="bg-white/12 backdrop-blur-md border border-white/20 rounded-2xl p-3.5 flex items-center gap-3.5">
+              <div className="relative w-24 h-14 rounded-xl bg-white/95 shrink-0 overflow-hidden">
+                <Image
+                  src="/image/ruang-rapat-1.svg"
+                  alt="Ruangan Rapat Pelindo"
+                  fill
+                  sizes="96px"
+                  unoptimized
+                  className="object-cover"
+                />
+              </div>
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5 text-sky-200 text-[10px] font-bold uppercase tracking-wider">
+                  <DoorOpen size={13} />
+                  <span>Ruangan Rapat</span>
+                </div>
+                <p className="text-xs font-bold text-white mt-0.5">Booking Terjadwal</p>
+                <p className="text-[11px] text-blue-100/80 truncate">
+                  Cek slot kosong &amp; anti bentrok jam
+                </p>
+              </div>
+            </div>
+          </div>
+
+          {/* Bottom Trust Indicators */}
+          <div className="relative z-10 flex items-center gap-4 text-[11px] text-blue-100/90 font-medium pt-2 border-t border-white/15">
+            <span className="inline-flex items-center gap-1.5">
+              <CheckCircle2 size={14} className="text-emerald-300" />
+              Cepat &amp; Simpel
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <CheckCircle2 size={14} className="text-emerald-300" />
+              Persetujuan Real-Time
+            </span>
+          </div>
         </div>
 
-        {/* ====== RIGHT COLUMN: LOGIN FORM ====== */}
-        <div className="w-full lg:w-1/2 max-w-md space-y-6">
-          
-          {/* Header */}
-          <div className="space-y-1.5">
-            <h2 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
-              Selamat Datang
-            </h2>
-            <p className="text-xs text-slate-500 leading-relaxed">
-              Sistem informasi untuk pengajuan dan pengelolaan<br className="hidden sm:block" />
-              peminjaman mobil dinas Pelindo.
-            </p>
-          </div>
-
-          <form onSubmit={handleLogin} className="space-y-4">
-
-            {/* Error Message */}
-            {errorMessage && (
-              <div className="flex items-center gap-2.5 bg-red-50 border border-red-200 rounded-xl px-4 py-3 text-xs text-red-700 font-medium">
-                <AlertCircle size={16} className="shrink-0 text-red-500" />
-                <span>{errorMessage}</span>
+        {/* ================= RIGHT LOGIN FORM (Mobile & Desktop) ================= */}
+        <div className="lg:col-span-6 p-6 sm:p-10 flex flex-col justify-center">
+          <div className="w-full max-w-sm mx-auto space-y-6">
+            {/* Logo & Mobile Feature Pills */}
+            <div className="space-y-4">
+              <div className="flex items-center justify-between">
+                <div className="relative h-7 w-32">
+                  <Image
+                    src="/image/logo.png"
+                    alt="Logo Pelindo"
+                    fill
+                    sizes="128px"
+                    loading="eager"
+                    className="object-contain object-left"
+                  />
+                </div>
+                <span className="text-[10px] font-extrabold tracking-wider uppercase text-blue-700 bg-blue-50 border border-blue-100 px-2.5 py-1 rounded-full">
+                  PLORA
+                </span>
               </div>
-            )}
 
-            {/* Username Input */}
-            <div className="space-y-1.5">
-              <label className="font-bold text-slate-700 block text-sm">Username</label>
-              <div className="relative flex items-center">
-                <Mail size={18} className="absolute left-3.5 text-slate-400 pointer-events-none" />
-                <input
-                  type="text"
-                  required
-                  placeholder="Masukkan Username Anda"
-                  value={username}
-                  onChange={e => setUsername(e.target.value)}
-                  className="w-full pl-10 pr-4 py-3 bg-[#f8fafc] border border-slate-200/80 rounded-xl text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:border-blue-600 transition-all"
-                />
+              {/* Compact Mobile Highlight Pills */}
+              <div className="flex lg:hidden items-center gap-2 pt-1">
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-sky-50 text-sky-700 border border-sky-200/70 text-[11px] font-bold">
+                  <Car size={13} />
+                  Mobil Dinas
+                </span>
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-700 border border-indigo-200/70 text-[11px] font-bold">
+                  <DoorOpen size={13} />
+                  Ruang Rapat
+                </span>
               </div>
-            </div>
 
-            {/* Password Input */}
-            <div className="space-y-1.5">
-              <label className="font-bold text-slate-700 block text-sm">Password</label>
-              <div className="relative flex items-center">
-                <Lock size={18} className="absolute left-3.5 text-slate-400 pointer-events-none" />
-                <input
-                  type={showPassword ? 'text' : 'password'}
-                  required
-                  placeholder="Masukkan password Anda"
-                  value={password}
-                  onChange={e => setPassword(e.target.value)}
-                  className="w-full pl-10 pr-10 py-3 bg-[#f8fafc] border border-slate-200/80 rounded-xl text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:border-blue-600 transition-all"
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowPassword(!showPassword)}
-                  className="absolute right-3.5 text-slate-400 hover:text-slate-600 cursor-pointer"
-                  tabIndex={-1}
-                >
-                  {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
-                </button>
+              <div className="space-y-1">
+                <h2 className="text-2xl font-extrabold text-slate-900 tracking-tight">
+                  Selamat Datang
+                </h2>
+                <p className="text-xs text-slate-500 leading-relaxed">
+                  Masuk dengan akun divisi atau admin Anda untuk melanjutkan.
+                </p>
               </div>
             </div>
 
-            {/* Forgot Password */}
-            <div className="text-right pt-0.5">
-              <a href="#" className="text-xs font-bold text-[#00529c] hover:underline">
-                Lupa password?
-              </a>
-            </div>
-
-            {/* Submit Button */}
-            <button
-              type="submit"
-              disabled={isLoading}
-              className="w-full py-3.5 bg-[#00529c] hover:bg-[#003e77] disabled:opacity-60 disabled:cursor-not-allowed text-white font-bold text-xs sm:text-sm rounded-xl shadow-md transition-all flex items-center justify-center gap-2 cursor-pointer mt-3"
-            >
-              {isLoading ? (
-                <svg className="animate-spin h-4 w-4 text-white" fill="none" viewBox="0 0 24 24">
-                  <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-                  <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8z" />
-                </svg>
-              ) : (
-                <LogIn size={18} />
+            <form onSubmit={handleLogin} className="space-y-4">
+              {errorMessage && (
+                <div className="flex items-start gap-2.5 bg-red-50 border border-red-200 rounded-xl px-3.5 py-3 text-xs text-red-700 font-semibold">
+                  <AlertCircle size={16} className="shrink-0 mt-0.5 text-red-500" />
+                  <span>{errorMessage}</span>
+                </div>
               )}
-              <span>{isLoading ? 'Memverifikasi...' : 'Masuk'}</span>
-            </button>
 
-            {/* IT Support Footer */}
-            <div className="text-center pt-3 text-xs text-slate-500 flex items-center justify-center gap-1.5">
-              <Headphones size={15} className="text-slate-400" />
-              <span>
-                Butuh bantuan? Hubungi{' '}
-                <a href="#" className="font-bold text-[#00529c] hover:underline">
-                  IT Support
-                </a>
-              </span>
+              {/* Username */}
+              <div className="space-y-1.5">
+                <label htmlFor="login-username" className="text-xs font-bold text-slate-700 block">
+                  Username / Divisi
+                </label>
+                <div className="relative flex items-center">
+                  <User size={16} className="absolute left-3.5 text-slate-400 pointer-events-none" />
+                  <input
+                    id="login-username"
+                    type="text"
+                    required
+                    autoComplete="username"
+                    placeholder="Contoh: staff, admin, atau nama divisi"
+                    value={username}
+                    onChange={(e) => setUsername(e.target.value)}
+                    className="w-full pl-10 pr-4 py-3 bg-slate-50/80 border border-slate-200 rounded-xl text-xs sm:text-sm text-slate-900 placeholder-slate-400 focus:outline-none focus:bg-white focus:border-blue-600 focus:ring-2 focus:ring-blue-600/15 transition-all"
+                  />
+                </div>
+              </div>
+
+              {/* Password */}
+              <div className="space-y-1.5">
+                <label htmlFor="login-password" className="text-xs font-bold text-slate-700 block">
+                  Password
+                </label>
+                <div className="relative flex items-center">
+                  <Lock size={16} className="absolute left-3.5 text-slate-400 pointer-events-none" />
+                  <input
+                    id="login-password"
+                    type={showPassword ? 'text' : 'password'}
+                    required
+                    autoComplete="current-password"
+                    placeholder="Masukkan password Anda"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    className="w-full pl-10 pr-11 py-3 bg-slate-50/80 border border-slate-200 rounded-xl text-xs sm:text-sm text-slate-900 placeholder-slate-400 focus:outline-none focus:bg-white focus:border-blue-600 focus:ring-2 focus:ring-blue-600/15 transition-all"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword(!showPassword)}
+                    aria-label={showPassword ? 'Sembunyikan password' : 'Lihat password'}
+                    className="absolute right-3 p-1 text-slate-400 hover:text-slate-600 cursor-pointer"
+                  >
+                    {showPassword ? <EyeOff size={17} /> : <Eye size={17} />}
+                  </button>
+                </div>
+              </div>
+
+              {/* Submit Button */}
+              <button
+                type="submit"
+                disabled={isLoading}
+                className="w-full py-3.5 bg-[#00529c] hover:bg-[#003e77] disabled:opacity-60 disabled:cursor-not-allowed text-white font-bold text-xs sm:text-sm rounded-xl shadow-md shadow-blue-900/15 transition-all flex items-center justify-center gap-2 cursor-pointer active:scale-[0.99] mt-2"
+              >
+                {isLoading ? (
+                  <>
+                    <Loader2 size={17} className="animate-spin" />
+                    <span>Memverifikasi...</span>
+                  </>
+                ) : (
+                  <>
+                    <LogIn size={17} />
+                    <span>Masuk</span>
+                  </>
+                )}
+              </button>
+            </form>
+
+            {/* Footer Help */}
+            <div className="pt-2 text-center border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setShowHelp(true)}
+                className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-500 hover:text-[#00529c] transition-colors cursor-pointer"
+              >
+                <HelpCircle size={14} />
+                <span>Lupa password atau butuh bantuan?</span>
+              </button>
             </div>
-
-          </form>
+          </div>
         </div>
-
       </div>
+
+      {/* Help Info Modal */}
+      {showHelp && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs">
+          <div className="bg-white rounded-2xl p-5 max-w-sm w-full shadow-2xl border border-slate-200 space-y-3">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-extrabold text-slate-900">Bantuan Akun &amp; Login</h3>
+              <button
+                type="button"
+                onClick={() => setShowHelp(false)}
+                className="p-1 rounded-full bg-slate-100 text-slate-500 hover:bg-slate-200 cursor-pointer"
+              >
+                <X size={15} />
+              </button>
+            </div>
+            <p className="text-xs text-slate-600 leading-relaxed">
+              Jika Anda lupa password atau belum memiliki akun divisi, silakan hubungi{' '}
+              <strong className="text-slate-800">Admin Pool</strong> atau{' '}
+              <strong className="text-slate-800">Tim IT Support Pelindo</strong> untuk pembuatan atau reset password akun Anda.
+            </p>
+            <button
+              type="button"
+              onClick={() => setShowHelp(false)}
+              className="w-full py-2.5 rounded-xl bg-[#00529c] text-white text-xs font-bold cursor-pointer"
+            >
+              Mengerti
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

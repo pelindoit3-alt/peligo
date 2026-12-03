@@ -1,5 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
+import bcrypt from 'bcryptjs';
 import pool from '../../../lib/db';
+
+const isBcryptHash = (val: string) => /^\$2[aby]\$\d{2}\$/.test(val);
 
 // DELETE user by id
 export async function DELETE(_: NextRequest, { params }: { params: Promise<{ id: string }> }) {
@@ -42,7 +45,13 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
     addField('phone', phone);
     addField('role', role);
     addField('status', status);
-    addField('password_hash', password_hash);
+
+    if (password_hash !== undefined && String(password_hash).length > 0) {
+      const hashed = isBcryptHash(String(password_hash))
+        ? String(password_hash)
+        : await bcrypt.hash(String(password_hash), 10);
+      addField('password_hash', hashed);
+    }
 
     if (fields.length === 0) {
       return NextResponse.json({ error: 'Tidak ada data untuk diupdate' }, { status: 400 });

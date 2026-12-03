@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 500" fill="none">
+  <defs>
+    <linearGradient id="bg1" x1="0" y1="0" x2="800" y2="500" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#e0f2fe"/>
+      <stop offset="100%" stop-color="#dbeafe"/>
+    </linearGradient>
+    <linearGradient id="screen1" x1="250" y1="80" x2="550" y2="230" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#00529c"/>
+      <stop offset="100%" stop-color="#2563eb"/>
+    </linearGradient>
+  </defs>
+  <rect width="800" height="500" rx="32" fill="url(#bg1)"/>
+  <!-- Back Wall Window & Screen -->
+  <rect x="235" y="70" width="330" height="165" rx="14" fill="#0f172a"/>
+  <rect x="247" y="82" width="306" height="141" rx="8" fill="url(#screen1)"/>
+  <!-- Presentation charts on screen -->
+  <rect x="275" y="160" width="28" height="40" rx="5" fill="#93c5fd" opacity="0.85"/>
+  <rect x="315" y="135" width="28" height="65" rx="5" fill="#bfdbfe" opacity="0.9"/>
+  <rect x="355" y="115" width="28" height="85" rx="5" fill="#ffffff" opacity="0.95"/>
+  <rect x="415" y="118" width="110" height="12" rx="6" fill="#ffffff" opacity="0.85"/>
+  <rect x="415" y="142" width="85" height="10" rx="5" fill="#bfdbfe" opacity="0.75"/>
+  <rect x="415" y="164" width="98" height="10" rx="5" fill="#bfdbfe" opacity="0.6"/>
+  <!-- Conference Table -->
+  <ellipse cx="400" cy="345" rx="230" ry="72" fill="#ffffff" stroke="#cbd5e1" stroke-width="4"/>
+  <ellipse cx="400" cy="337" rx="220" ry="64" fill="#f8fafc"/>
+  <rect x="370" y="405" width="60" height="38" rx="8" fill="#94a3b8"/>
+  <!-- Chairs Left & Right -->
+  <rect x="132" y="305" width="34" height="58" rx="12" fill="#00529c"/>
+  <rect x="634" y="305" width="34" height="58" rx="12" fill="#00529c"/>
+  <rect x="210" y="255" width="54" height="28" rx="10" fill="#1d4ed8"/>
+  <rect x="310" y="245" width="54" height="28" rx="10" fill="#1d4ed8"/>
+  <rect x="436" y="245" width="54" height="28" rx="10" fill="#1d4ed8"/>
+  <rect x="536" y="255" width="54" height="28" rx="10" fill="#1d4ed8"/>
+  <rect x="220" y="395" width="54" height="28" rx="10" fill="#3b82f6"/>
+  <rect x="526" y="395" width="54" height="28" rx="10" fill="#3b82f6"/>
+  <!-- Laptops / Notes on table -->
+  <rect x="295" y="315" width="56" height="32" rx="6" fill="#e2e8f0" stroke="#94a3b8" stroke-width="2"/>
+  <rect x="445" y="315" width="56" height="32" rx="6" fill="#e2e8f0" stroke="#94a3b8" stroke-width="2"/>
+  <circle cx="400" cy="332" r="14" fill="#dbeafe" stroke="#2563eb" stroke-width="2"/>
+  <!-- Label Pill -->
+  <rect x="290" y="448" width="220" height="32" rx="16" fill="#ffffff" fill-opacity="0.9"/>
+  <text x="400" y="469" text-anchor="middle" font-family="Arial, sans-serif" font-size="14" font-weight="700" fill="#00529c">RUANG RAPAT BARITO</text>
+</svg>
